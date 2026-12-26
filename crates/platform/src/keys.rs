@@ -29,6 +29,10 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Win+R in WinRust mode (since `rs-launcher` yields Win+R when `"topbar"` exists).
+    Run,
+    /// Win+Arrow window snapping when `explorer.exe` is not running.
+    Snap(crate::winrust::Snap),
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -198,6 +202,11 @@ impl Machine {
                     0x42 if !self.shift => Some(Key::Tray),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0x52 if !self.shift && crate::winrust::enabled() => Some(Key::Run),
+                    0x25 if !self.shift && crate::winrust::enabled() => Some(Key::Snap(crate::winrust::Snap::Left)),
+                    0x27 if !self.shift && crate::winrust::enabled() => Some(Key::Snap(crate::winrust::Snap::Right)),
+                    0x26 if !self.shift && crate::winrust::enabled() => Some(Key::Snap(crate::winrust::Snap::Up)),
+                    0x28 if !self.shift && crate::winrust::enabled() => Some(Key::Snap(crate::winrust::Snap::Down)),
                     _ => None,
                 };
                 if let Some(k) = k {

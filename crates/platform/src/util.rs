@@ -225,6 +225,9 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
+    if let Some((exe, args)) = crate::winrust::redirect_open(target) {
+        return run(&exe, &args, false);
+    }
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
@@ -240,6 +243,9 @@ pub fn edit(path: &str) -> bool {
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
+    if crate::winrust::reveal(path) {
+        return;
+    }
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 

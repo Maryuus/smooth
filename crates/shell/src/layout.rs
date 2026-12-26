@@ -17,8 +17,10 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
-    let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    let split_pill = st.cfg.bar.top_pill && st.cfg.bar.edge == Edge::Bottom && order.contains(&Island::Pill);
+    let row_order: Vec<Island> = order.iter().copied().filter(|i| !(split_pill && *i == Island::Pill)).collect();
+    let mid = row_order.iter().position(|i| *i == Island::Pill).unwrap_or(row_order.len() / 2);
+    let mut items: Vec<_> = row_order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
@@ -31,7 +33,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
-        let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
+        let far = |i: &Item<Island>| row_order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
         let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
@@ -39,9 +41,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     let mut placed = row(&items, ctx.w, GAP);
-    if let Some((i, s)) = grown {
+    let row_grown = grown.filter(|(i, _)| !(split_pill && *i == Island::Pill));
+    if let Some((i, s)) = row_grown {
         // A panel stays over its island, and one from the side opens away from the pill.
-        let at = order.iter().position(|o| *o == i).unwrap_or(mid);
+        let at = row_order.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
@@ -53,7 +56,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
-        let h = match grown {
+        let h = match row_grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
@@ -61,7 +64,16 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    let mut out: Vec<(Island, Rect)> = placed.into_iter().map(place).collect();
+    if split_pill {
+        let (w, h) = match grown {
+            Some((Island::Pill, (gw, gh))) => (gw.min((ctx.w - 2.0 * MARGIN).max(1.0)), gh.min((ctx.h - 2.0 * MARGIN).max(1.0))),
+            _ => (bar::size(st, sh, *ctx, Island::Pill).0.min((ctx.w - 2.0 * MARGIN).max(1.0)), bar::pill_height(st)),
+        };
+        let x = ((ctx.w - w) / 2.0).round().clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
+        out.push((Island::Pill, rect(x, MARGIN, w, h)));
+    }
+    out
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -71,7 +83,8 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let from_top = st.cfg.bar.edge == Edge::Top || (st.cfg.bar.top_pill && from.cy() < ctx.h / 2.0);
+    let y = if from_top { inset } else { ctx.h - inset - h };
     rect(x, y, w, h)
 }
 
@@ -79,11 +92,15 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let from_top = st.cfg.bar.edge == Edge::Top || (st.cfg.bar.top_pill && from.cy() < ctx.h / 2.0);
+    let y = if from_top { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap } else { from.y.min(bottom + 3.0) - gap - s.1 };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
+    if st.cfg.bar.top_pill && st.cfg.bar.edge == Edge::Bottom && y < STRIP {
+        return above(st, ctx, rect(x, 0.0, 0.0, STRIP), s, 4.0);
+    }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
         return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
@@ -210,5 +227,23 @@ mod tests {
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
         }
+    }
+    #[test]
+    fn top_pill_separates_dynamic_island_from_bottom_bar() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.top_pill = true;
+        let resting = islands(&st, &sh, &mut ctx, None);
+        let pill = resting.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+        let apps = resting.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+        assert_eq!(pill.y, MARGIN);
+        assert!(((pill.x + pill.w / 2.0) - ctx.w / 2.0).abs() <= 1.0);
+        assert!(apps.bottom() > ctx.h - 20.0);
+        // Opening a panel from the Dynamic Island grows downward from the top edge.
+        let grown = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 620.0))));
+        let open_pill = grown.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+        assert_eq!(open_pill.y, MARGIN);
+        assert_eq!((open_pill.w, open_pill.h), (456.0, 620.0));
     }
 }

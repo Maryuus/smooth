@@ -123,14 +123,24 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
-    /// Large pictures come in one by one while somebody goes through the list.
+    /// Large pictures, clipboard thumbnails and wallpaper picker previews come in while browsing,
+    /// and are evicted once their panels close to keep idle RAM minimal.
     pub fn thin_out(&mut self) {
         let shot = self.st.shot.and_then(|s| Some(format!("{BIG}{}", self.st.stash.get(s.id)?.face()?)));
-        let open = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let shot_preview = self.st.shot.and_then(|s| Some(format!("preview:{}", self.st.stash.get(s.id)?.face()?)));
+        let open_clips = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let open_previews = matches!(self.panel(), Some(What::Clips | What::Shot | What::Start));
+        let open_walls = self.panel() == Some(&What::Widget(smooth_core::config::Island::Wallpaper));
         let mut icons = self.st.icons.borrow_mut();
         let n = icons.keys().filter(|k| k.starts_with(BIG)).count();
-        if !open && n > 0 || n > LARGE {
+        if !open_clips && n > 0 || n > LARGE {
             icons.retain(|k, _| !k.starts_with(BIG) || shot.as_ref() == Some(k));
+        }
+        if !open_previews {
+            icons.retain(|k, _| !k.starts_with("preview:") || shot_preview.as_ref() == Some(k));
+        }
+        if !open_walls {
+            icons.retain(|k, _| !k.starts_with("wall:"));
         }
     }
 
@@ -366,6 +376,7 @@ impl App {
             }
             self.dirty |= topic::PILL | topic::NOTES;
             self.thin_out();
+            self.later(Tick::Trim, 2000);
         }
     }
     /// Is this the Snipping Tool telling what the pill already shows?

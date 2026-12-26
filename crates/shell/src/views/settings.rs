@@ -226,6 +226,14 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if cfg.bar.edge == Edge::Bottom {
+                l.toggle(
+                    tr("Dynamic Island at top"),
+                    tr("Place the pill at the top centre of the screen"),
+                    cfg.bar.top_pill,
+                    |c| c.bar.top_pill ^= true,
+                );
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(

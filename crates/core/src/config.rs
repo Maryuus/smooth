@@ -148,6 +148,12 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Integrate with WinRust (`rs-shell --overlay`) instead of `explorer.exe`.
+    pub winrust: bool,
+    /// Safely terminate idle `explorer.exe /factory -Embedding` COM hosts after ~60 s idle.
+    pub winrust_clean_factory: bool,
+    /// Route `ms-settings:` URIs to WinRust's `rust-settings.exe`.
+    pub winrust_settings: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -170,6 +176,8 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Float the Pill at the top centre of the screen (Dynamic Island style) while keeping the dock at the bottom.
+    pub top_pill: bool,
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -195,6 +203,14 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Which screen edge an island sits on.
+    pub fn island_edge(&self, i: Island) -> Edge {
+        if self.top_pill && i == Island::Pill {
+            Edge::Top
+        } else {
+            self.edge
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -301,6 +317,9 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            winrust: false,
+            winrust_clean_factory: true,
+            winrust_settings: true,
         }
     }
 }
@@ -324,6 +343,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            top_pill: false,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,

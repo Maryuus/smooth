@@ -99,6 +99,12 @@ impl Thumbs {
             }
         }
     }
+    /// Drop the secondary DirectComposition device when no live thumbnails are active.
+    pub fn trim(&mut self) {
+        if self.shown.is_empty() {
+            self.tree = None;
+        }
+    }
     fn drop_pic(&self, p: Pic) {
         unsafe {
             let _ = DwmUnregisterThumbnail(p.id);

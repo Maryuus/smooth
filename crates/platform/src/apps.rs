@@ -305,13 +305,13 @@ pub fn launch(id: &str, admin: bool) -> bool {
         return crate::util::open(id);
     }
     let direct = id.contains(":\\");
-    if admin && !direct {
-        // Only a real program can be started as administrator.
+    if !direct && (admin || crate::winrust::enabled()) {
+        // Resolve the real executable path directly to avoid invoking Explorer's shell:AppsFolder handler.
         let target = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
         if !target.is_empty() {
-            return crate::util::run(&target, "", true);
+            return crate::util::run(&target, "", admin);
         }
-        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", admin);
     }
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }

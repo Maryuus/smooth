@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, winrust, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -240,7 +240,9 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
-        st.stash = store::load(&file("stash.json"));
+        if st.cfg.feeds.clipboard || st.cfg.home.stash {
+            st.stash = store::load(&file("stash.json"));
+        }
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -316,6 +318,9 @@ impl App {
         a.windows();
         a.build()?;
         a.take_over();
+        if winrust::enabled() {
+            winrust::start();
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -324,9 +329,14 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        if a.st.cfg.bar.order.contains(&Island::Ai) || a.st.cfg.ai.t3 || a.st.cfg.ai.codex || !a.st.cfg.ai.sources.is_empty() {
+            a.at(Tick::Limits, now);
+        }
+        // Reclaim startup icon-loading and WARP buffer spikes once the bar has settled.
+        a.after(Tick::Trim, 10_000);
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -626,8 +636,10 @@ impl App {
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                if self.st.cfg.bar.order.contains(&Island::Ai) || self.st.cfg.ai.t3 || self.st.cfg.ai.codex || !self.st.cfg.ai.sources.is_empty() {
+                    jobs::limits(&self.link, &self.st.cfg.ai);
+                    self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                }
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -642,7 +654,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if self.st.cfg.general.updates && !self.st.update.busy() {
+                if self.st.cfg.general.updates && !winrust::enabled() && !self.st.update.busy() {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
@@ -655,6 +667,22 @@ impl App {
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
+                    // Release WARP duplicate D2D bitmaps (they live in system RAM under WARP).
+                    for b in self.st.icons.borrow().values().flatten() {
+                        b.release_gpu();
+                    }
+                    if let Some(w) = &self.st.wallpaper {
+                        w.release_gpu();
+                    }
+                    if let Some((_, c, _)) = &self.st.cover {
+                        c.release_gpu();
+                    }
+                    for w in self.walls.values() {
+                        w.release_gpu();
+                    }
+                    for s in &mut self.screens {
+                        s.trim();
+                    }
                     self.gfx.trim();
                     util::give_back();
                 }
@@ -717,10 +745,17 @@ impl App {
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
+                if !on {
+                    self.later(Tick::Trim, 1500);
+                }
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
+                if winrust::enabled() {
+                    taskbar::cover();
+                    return;
+                }
                 if !self.run.trial {
                     taskbar::cover_again();
                 }
@@ -1186,6 +1221,7 @@ impl App {
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
+        winrust::set_options(g.winrust_clean_factory, g.winrust_settings);
         let on = !self.run.trial;
         keys::WIN.store(on && g.win_key, Relaxed);
         keys::ALT_TAB.store(on && g.alt_tab, Relaxed);
@@ -1212,7 +1248,7 @@ impl App {
         self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
-    fn reserve(&mut self) {
+    pub fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
@@ -1329,6 +1365,7 @@ impl App {
             if game {
                 self.close(false);
                 keys::stop();
+                self.later(Tick::Trim, 1500);
             } else {
                 self.take_over();
             }
@@ -1939,7 +1976,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.top_pill != now.bar.top_pill || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -2028,6 +2065,7 @@ impl App {
         keys::stop();
         tray::stop();
         self.screens.clear();
+        winrust::stop();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
         }

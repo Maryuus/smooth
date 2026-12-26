@@ -22,7 +22,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{taskbar, util, winrust};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -30,6 +30,7 @@ use windows::Win32::UI::HiDpi::*;
 const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --winrust     run as WinRust's taskbar under rs-shell without explorer.exe
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
@@ -56,7 +57,15 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_polish(util::system_look().polish);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" | "--winrust" => run(first == "--try", first == "--winrust"),
+        "--winrust-ifeo" => {
+            // Windows IFEO appends the original target path and arguments (e.g. `topbar.exe --restore`).
+            if args.iter().skip(1).any(|a| a.eq_ignore_ascii_case("--restore")) {
+                taskbar::restore();
+                return;
+            }
+            run(false, true);
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -86,7 +95,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, force_winrust: bool) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -99,7 +108,11 @@ fn run(trial: bool) {
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
-    if !trial {
+    let cfg_preview = smooth_core::config::Config::load(&app::file("config.toml"));
+    let wr = !trial && (force_winrust || cfg_preview.general.winrust || winrust::detected());
+    winrust::set_enabled(wr);
+    winrust::set_options(cfg_preview.general.winrust_clean_factory, cfg_preview.general.winrust_settings);
+    if !trial && !wr {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();

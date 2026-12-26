@@ -41,6 +41,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// Shared HostBackdrop + saturation brush across all islands on one screen.
+    live: RefCell<Option<(bool, CompositionBrush)>>,
 }
 
 impl GlassStyle {
@@ -55,7 +57,22 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, live: RefCell::new(None) })
+    }
+    fn live_brush(&self, c: &Compositor, dark: bool) -> Option<CompositionBrush> {
+        if let Some((was_dark, brush)) = self.live.borrow().as_ref() {
+            if *was_dark == dark {
+                return Some(brush.clone());
+            }
+        }
+        let behind = c.CreateHostBackdropBrush().ok()?;
+        let src = CompositionEffectSourceParameter::Create(h!("behind")).ok()?;
+        let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, if dark { 1.55 } else { 1.35 });
+        let brush = c.CreateEffectFactory(&fx).ok()?.CreateBrush().ok()?;
+        brush.SetSourceParameter(h!("behind"), &behind).ok()?;
+        let out: CompositionBrush = brush.cast().ok()?;
+        *self.live.borrow_mut() = Some((dark, out.clone()));
+        Some(out)
     }
 }
 
@@ -205,12 +222,7 @@ impl Glass {
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
+                if let Some(brush) = s.live_brush(c, p.dark) {
                     self.backdrop.SetBrush(&brush)?;
                 } else {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;

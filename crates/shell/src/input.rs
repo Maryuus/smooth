@@ -1016,6 +1016,8 @@ impl App {
                     wins::activate(h);
                 }
             }
+            Key::Run => util::thread("run", smooth_platform::winrust::open_run),
+            Key::Snap(dir) => smooth_platform::winrust::snap_foreground(dir),
         }
     }
     fn choose(&mut self, by: isize) {

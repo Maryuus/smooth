@@ -468,8 +468,8 @@ impl Page {
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
-                        // Twice the pixels where the picture may grow.
-                        let more = if s.magnify { 2.0 } else { 1.0 };
+                        // Oversample only to the actual max magnification factor (1.4x), or 1.0x when off.
+                        let more = if s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced { GROWTH } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
                             draw_sprite(p, &cx.st.pal, &s.draw, a)

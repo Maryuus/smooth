@@ -89,6 +89,17 @@ pub fn hidden() -> bool {
     note().exists()
 }
 pub fn hide() {
+    if crate::winrust::enabled() {
+        // Under WinRust, rs-shell owns Explorer termination; just hide any stray bar without touching taskbar.txt.
+        for h in explorer_bars() {
+            unsafe {
+                if IsWindowVisible(h).as_bool() {
+                    let _ = ShowWindowAsync(h, SW_HIDE);
+                }
+            }
+        }
+        return;
+    }
     ask(|| {
         let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
         if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
@@ -105,6 +116,16 @@ pub fn hide() {
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
+    if crate::winrust::enabled() {
+        for h in explorer_bars() {
+            unsafe {
+                if IsWindowVisible(h).as_bool() {
+                    let _ = ShowWindowAsync(h, SW_HIDE);
+                }
+            }
+        }
+        return;
+    }
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
@@ -119,6 +140,10 @@ pub fn cover() {
 }
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
 pub fn cover_again() {
+    if crate::winrust::enabled() {
+        cover();
+        return;
+    }
     cover();
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
@@ -129,6 +154,9 @@ pub fn cover_again() {
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
+    if crate::winrust::enabled() {
+        return;
+    }
     ask(restore);
     if !time.is_zero() {
         finish(time);
@@ -184,18 +212,41 @@ pub fn settle() {
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
+    /// Original monitor rectangle when reserving directly via `SPI_SETWORKAREA` (no `explorer.exe`).
+    work_area: Option<RECT>,
+    primary: bool,
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
-        ask(move || {
-            let mut d = data(crate::util::hwnd(hwnd));
-            d.uCallbackMessage = message;
-            unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
-        });
-        Strip { hwnd }
+        if !crate::winrust::enabled() {
+            ask(move || {
+                let mut d = data(crate::util::hwnd(hwnd));
+                d.uCallbackMessage = message;
+                unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+            });
+        }
+        Strip { hwnd, work_area: None, primary: false }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
+    pub fn set(&mut self, m: &crate::util::Monitor, top: bool, height: i32) {
         let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
+        if crate::winrust::enabled() {
+            let full = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
+            let mut work = RECT {
+                left: m.x,
+                top: if top { m.y + height } else { m.y },
+                right: m.x + m.w,
+                bottom: if top { m.y + m.h } else { m.y + m.h - height },
+            };
+            self.work_area = Some(full);
+            self.primary = m.primary;
+            unsafe {
+                let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut work as *mut _ as _), SPIF_SENDCHANGE);
+            }
+            if m.primary {
+                crate::winrust::update_bar_rect(m.x, from, m.x + m.w, to);
+            }
+            return;
+        }
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
         ask(move || send_out(strip));
@@ -203,6 +254,18 @@ impl Strip {
 }
 impl Drop for Strip {
     fn drop(&mut self) {
+        if let Some(mut full) = self.work_area.take() {
+            unsafe {
+                let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut full as *mut _ as _), SPIF_SENDCHANGE);
+            }
+            if self.primary {
+                crate::winrust::update_bar_rect(0, 0, 0, 0);
+            }
+            return;
+        }
+        if crate::winrust::enabled() {
+            return;
+        }
         let h = self.hwnd;
         ask(move || {
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };

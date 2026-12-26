@@ -1,10 +1,12 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
-use crate::util::take;
+use crate::util::{reg_text, take};
 use windows::core::*;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER};
 
 fn desktop() -> Result<IDesktopWallpaper> {
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
@@ -48,7 +50,36 @@ pub fn current(x: i32, y: i32) -> Picture {
             Ok(Picture::Colour(c as u8, (c >> 8) as u8, (c >> 16) as u8))
         }
     };
-    read().unwrap_or(Picture::Colour(20, 22, 30))
+    read().unwrap_or_else(|_| fallback_picture())
+}
+
+/// Fallback when `IDesktopWallpaper` COM is unavailable (because `explorer.exe` is not running).
+fn fallback_picture() -> Picture {
+    if let Some(p) = reg_text(HKEY_CURRENT_USER, r"Control Panel\Desktop", "WallPaper") {
+        let p = p.trim();
+        if !p.is_empty() && std::path::Path::new(p).is_file() {
+            return Picture::File(p.to_string());
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = std::path::Path::new(&local).join(r"rs-shell\wallpaper.bmp");
+        if p.is_file() {
+            return Picture::File(p.to_string_lossy().into_owned());
+        }
+    }
+    if let Some(a) = std::env::var_os("APPDATA") {
+        let p = std::path::Path::new(&a).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+        if p.is_file() {
+            return Picture::File(p.to_string_lossy().into_owned());
+        }
+    }
+    if let Some(bg) = reg_text(HKEY_CURRENT_USER, r"Control Panel\Colors", "Background") {
+        let nums: Vec<u8> = bg.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        if nums.len() == 3 {
+            return Picture::Colour(nums[0], nums[1], nums[2]);
+        }
+    }
+    Picture::Colour(20, 22, 30)
 }
 
 /// The desktop at `w`×`h`, cropped the way Windows fills the screen.
@@ -79,7 +110,11 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
 }
 
 pub fn set(path: &str) -> bool {
-    unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() }
+    if unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() } {
+        return true;
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide.as_ptr() as _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE).is_ok() }
 }
 
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.

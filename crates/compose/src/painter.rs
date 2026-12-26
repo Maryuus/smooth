@@ -171,6 +171,10 @@ impl Bitmap {
         assert_eq!(bgra.len(), (w * h * 4) as usize);
         Rc::new(Bitmap { w, h, bgra, gpu: RefCell::new(None) })
     }
+    /// Release the cached D2D bitmap (which also lives in system RAM under WARP) when idle.
+    pub fn release_gpu(&self) {
+        *self.gpu.borrow_mut() = None;
+    }
 }
 
 pub struct Painter<'a> {

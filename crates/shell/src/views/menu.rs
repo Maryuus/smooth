@@ -94,7 +94,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
+                i(
+                    g::RESTART,
+                    if smooth_platform::winrust::enabled() { tr("Refresh bar") } else { tr("Restart Explorer") },
+                    Act::RestartExplorer,
+                ),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);

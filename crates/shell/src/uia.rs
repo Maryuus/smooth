@@ -100,8 +100,16 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
 }
 
-/// Copy what is shown now.
+/// Copy what is shown now (skipped when no UI Automation client is listening).
 pub fn publish(a: &App) {
+    if !listening() {
+        SNAPS.with_borrow_mut(|s| {
+            if !s.is_empty() {
+                s.clear();
+            }
+        });
+        return;
+    }
     let all = a.screens.iter().map(|s| {
         let mut out = Snap::default();
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));

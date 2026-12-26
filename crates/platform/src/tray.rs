@@ -168,6 +168,9 @@ thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) })
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 fn explorer() -> Option<HWND> {
+    if crate::winrust::enabled() {
+        return None;
+    }
     crate::taskbar::explorer_bars().into_iter().next()
 }
 fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
