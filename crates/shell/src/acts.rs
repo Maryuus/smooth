@@ -117,6 +117,29 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndProcesses(exe, pids) => {
+                let own = std::process::id();
+                let mut killed = 0usize;
+                let mut failed = 0usize;
+                for pid in pids {
+                    if pid == own {
+                        continue;
+                    }
+                    if wins::end_task(pid) {
+                        killed += 1;
+                    } else {
+                        failed += 1;
+                    }
+                }
+                if killed > 0 {
+                    self.st.top.retain(|p| p.exe != exe);
+                    self.dirty |= topic::STATS;
+                    self.later(Tick::Stats, 350);
+                    self.after(Tick::Windows, 250);
+                } else if failed > 0 {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
+                }
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);

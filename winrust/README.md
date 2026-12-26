@@ -31,6 +31,7 @@ irm https://raw.githubusercontent.com/Maryuus/smooth/winrust-custom/winrust/rest
 - **Dynamic Island compacte (haut ou bas)** : horloge compacte au repos, contrôles média intégrés + égaliseur, réactive à tous les changements d’état système (volume, luminosité, mode avion, Wi-Fi, Bluetooth, chargeur/batterie, mode d’alimentation, Caps Lock, micro/caméra, sortie audio, Ne pas déranger, disposition clavier).
 - **Raccourcis rétablis sans `explorer.exe`** : capture d’écran (`Fn+F6` / `Win+Shift+S` / `Impr. écran` → `ms-screenclip:`) et changement de langue clavier (`Win+Espace` + sélecteur dans Quick Settings).
 - **Personnalisation de la barre** : réorganisation libre des bulles (glisser-déposer + boutons ◀ / ▶ dans **Settings → Bar → Order**) et curseur **Edge margin (`2–14 px`)**.
+- **Widgets CPU & Mémoire interactifs** : clic gauche ou clic droit sur n’importe quel processus du top 6 pour basculer vers sa fenêtre, ouvrir son dossier dans `rust-explorer` ou **arrêter le processus (`End task`)** directement.
 
 ## Mettre à jour Smooth depuis `fursonek/smooth`
 

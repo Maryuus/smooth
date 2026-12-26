@@ -530,3 +530,4 @@ Mic = Mikrofon
 Camera = Kamera
 Keyboard = Klawiatura
 Language settings = Ustawienia języka
+Switch to = Przełącz na

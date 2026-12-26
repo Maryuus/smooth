@@ -70,6 +70,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// A running process group shown in the Memory or CPU widget (exe path, PIDs).
+    Process(String, Vec<u32>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +164,7 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndProcesses(String, Vec<u32>),
     Window(isize),
     CloseWindow(isize),
     Media(os::media::Cmd),

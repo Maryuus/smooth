@@ -189,11 +189,17 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
-        let mut r = a.cut_top(38.0);
+        let row = a.cut_top(38.0);
+        let name = st.app_name(&p.exe);
+        let val = if memory { bytes(p.memory) } else { share(p.cpu) };
+        let open_menu = Act::Open(What::Menu(Menu::Process(p.exe.clone(), p.pids.clone())));
+        let spot = ui.spot(row, &format!("{name}: {val}"), 11.0, open_menu.clone());
+        spot.alt = open_menu;
+        let mut r = row.inset(6.0, 0.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
-        ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
-        ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
+        ui.right(&val, r.cut_right(74.0), 12.5, 600, c.text);
+        ui.text(&name, r, 13.0, 400, c.text);
     }
 }
 

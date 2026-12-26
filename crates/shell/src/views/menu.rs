@@ -120,6 +120,27 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Process(exe, pids) => {
+            let name = st.app_name(exe);
+            let title = if pids.len() > 1 { format!("{name} ({})", pids.len()) } else { name };
+            let mut rows = vec![Some(Item { glyph: QUESTION, label: title, act: Act::None, bad: false }), None];
+            if let Some(w) = st.wins.iter().find(|w| pids.contains(&w.pid)) {
+                rows.push(i(g::WINDOW, tr("Switch to"), Act::Window(w.hwnd)));
+            }
+            if !exe.is_empty() {
+                rows.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(exe.clone())));
+                rows.push(i(g::COPY, tr("Copy the path"), Act::Copy(exe.clone())));
+            }
+            rows.push(i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())));
+            let own_pid = std::process::id();
+            let base = smooth_platform::util::file_stem(exe).to_lowercase();
+            let protected = pids.contains(&own_pid) || matches!(base.as_str(), "explorer" | "rs-shell" | "rust-explorer");
+            if !protected && !pids.is_empty() {
+                rows.push(None);
+                rows.push(bad(g::STOP, tr("End task"), Act::EndProcesses(exe.clone(), pids.clone())));
+            }
+            rows
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
