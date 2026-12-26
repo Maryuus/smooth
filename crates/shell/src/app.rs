@@ -574,6 +574,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                self.adapt_contrast();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover(),
@@ -795,6 +796,7 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
+            self.after(Tick::Look, 120);
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -1111,11 +1113,13 @@ impl App {
             Lang::En => false,
             Lang::Pl => true,
         });
-        let dark = match cfg.look.theme {
+        let base_dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
             Theme::Auto => sys.dark,
         };
+        let adaptive = sys.transparency && cfg.look.glass == Glass::Live && cfg.look.tint < 0.45;
+        let dark = if adaptive { self.st.bar_dark.unwrap_or(base_dark) } else { base_dark };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
             c => Color::parse(c),
@@ -1131,6 +1135,71 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pill_pal = if adaptive && cfg.bar.top_pill {
+            let p_dark = self.st.pill_dark.unwrap_or(dark);
+            (p_dark != dark).then(|| Palette::new(p_dark, accent, cfg.look.tint))
+        } else {
+            None
+        };
+    }
+    /// Samples the live brightness behind clear Liquid Glass (bar & top Dynamic Island independently)
+    /// and flips ink polarity with hysteresis so text never disappears against bright or dark windows.
+    fn adapt_contrast(&mut self) {
+        let adaptive = self.st.look.transparency && self.st.cfg.look.glass == Glass::Live && self.st.cfg.look.tint < 0.45;
+        if !adaptive {
+            if self.st.bar_dark.take().is_some() || self.st.pill_dark.take().is_some() {
+                self.look();
+                self.restyle();
+            }
+            return;
+        }
+        if !self.visible || self.game {
+            return;
+        }
+        let Some(s) = self.screens.first() else { return };
+        if self.covered.contains(&s.m.id) {
+            return;
+        }
+        let decide = |cur: Option<bool>, lum: f32| -> bool {
+            match cur {
+                Some(true) => lum <= 0.56,
+                Some(false) => lum < 0.42,
+                None => lum < 0.50,
+            }
+        };
+        // Sample behind the bottom/main bar strip (centred 400 px strip).
+        let (bl, bt, br, bb) = s.area(&self.st);
+        let bw = (br - bl).min(420).max(40);
+        let bx = (bl + br - bw) / 2;
+        let bh = (bb - bt).max(16);
+        let mut changed = false;
+        if let Some(lum) = util::sample_luminance(bx, bt, bw, bh) {
+            let next = Some(decide(self.st.bar_dark, lum));
+            if next != self.st.bar_dark {
+                self.st.bar_dark = next;
+                changed = true;
+            }
+        }
+        // Sample behind the top Dynamic Island independently when enabled.
+        if self.st.cfg.bar.top_pill {
+            let pw = (160.0 * s.scale).round() as i32;
+            let ph = (34.0 * s.scale).round() as i32;
+            let px = s.m.x + (s.m.w - pw) / 2;
+            let py = s.m.y + (6.0 * s.scale).round() as i32;
+            if let Some(lum) = util::sample_luminance(px, py, pw, ph) {
+                let next = Some(decide(self.st.pill_dark, lum));
+                if next != self.st.pill_dark {
+                    self.st.pill_dark = next;
+                    changed = true;
+                }
+            }
+        } else if self.st.pill_dark.take().is_some() {
+            changed = true;
+        }
+        if changed {
+            self.look();
+            self.restyle();
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {

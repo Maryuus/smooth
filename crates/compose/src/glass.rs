@@ -41,13 +41,14 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
-    /// Shared HostBackdrop + saturation brush across all islands on one screen.
-    live: RefCell<Option<(bool, CompositionBrush)>>,
+    /// Shared HostBackdrop + saturation brush cached for [light, dark] on one screen.
+    live: RefCell<[Option<CompositionBrush>; 2]>,
 }
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((24.0 * scale).round(), (20.0 * scale).round());
+        // Keep 2 * (reach + corner) <= 30 + 2 * reach so NineGrid never collapses on the 30 px Dynamic Island.
+        let (reach, corner) = ((12.0 * scale).round(), (14.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
         let px = shadow_pixels(n, reach, corner, strength);
@@ -58,13 +59,12 @@ impl GlassStyle {
         nine.SetInsets(inset)?;
         nine.SetIsCenterHollow(true)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, live: RefCell::new(None) })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, live: RefCell::new([None, None]) })
     }
     fn live_brush(&self, c: &Compositor, dark: bool) -> Option<CompositionBrush> {
-        if let Some((was_dark, brush)) = self.live.borrow().as_ref() {
-            if *was_dark == dark {
-                return Some(brush.clone());
-            }
+        let slot = dark as usize;
+        if let Some(brush) = self.live.borrow()[slot].as_ref() {
+            return Some(brush.clone());
         }
         let behind = c.CreateHostBackdropBrush().ok()?;
         let src = CompositionEffectSourceParameter::Create(h!("behind")).ok()?;
@@ -73,7 +73,7 @@ impl GlassStyle {
         let brush = c.CreateEffectFactory(&fx).ok()?.CreateBrush().ok()?;
         brush.SetSourceParameter(h!("behind"), &behind).ok()?;
         let out: CompositionBrush = brush.cast().ok()?;
-        *self.live.borrow_mut() = Some((dark, out.clone()));
+        self.live.borrow_mut()[slot] = Some(out.clone());
         Some(out)
     }
 }
@@ -83,18 +83,17 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     let edge = half - reach;
     let mut out = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
-        // Natural top-lit elevation: whisper-soft above, fuller below, without offsetting into the glass.
-        let vertical = 0.42 + 0.58 * (y as f32 / n.max(1) as f32);
+        // Subtle top-lit elevation: feather-light above, slightly fuller below, zero interior bleed.
+        let vertical = 0.40 + 0.60 * (y as f32 / n.max(1) as f32);
         for x in 0..n {
             let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
             let (qx, qy) = (px - edge + corner, py - edge + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // Strictly hollow inside the transparent glass (d <= -0.5 -> 0), then smooth outer feather.
-            let outside = ((d + 0.5) / 3.0).clamp(0.0, 1.0);
+            let outside = ((d + 0.3) / 2.2).clamp(0.0, 1.0);
             let ramp = outside * outside * (3.0 - 2.0 * outside);
             let t = (d.max(0.0) / reach).clamp(0.0, 1.0);
-            let soft = (1.0 - t).powi(3) * 0.34;
-            let tight = (1.0 - (d.max(0.0) / (reach * 0.28)).clamp(0.0, 1.0)).powi(2) * 0.14;
+            let soft = (1.0 - t).powi(3) * 0.22;
+            let tight = (1.0 - (d.max(0.0) / (reach * 0.32)).clamp(0.0, 1.0)).powi(2) * 0.09;
             let a = (ramp * (soft + tight) * vertical * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }

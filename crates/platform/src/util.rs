@@ -223,6 +223,62 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
+/// Samples perceptual luminance (0.0 = black, 1.0 = white) behind our layered glass overlay
+/// using an 8x2 stack buffer (0 persistent RAM). Uses SRCCOPY without CAPTUREBLT so Windows
+/// skips WS_EX_LAYERED overlay windows and reads what is underneath.
+pub fn sample_luminance(x: i32, y: i32, w: i32, h: i32) -> Option<f32> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    const SW: i32 = 8;
+    const SH: i32 = 2;
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, SW, SH);
+        let mut out = None;
+        if !mem.is_invalid() && !bmp.is_invalid() {
+            let prev = SelectObject(mem, bmp.into());
+            let _ = SetStretchBltMode(mem, HALFTONE);
+            if StretchBlt(mem, 0, 0, SW, SH, Some(screen), x, y, w, h, SRCCOPY).as_bool() {
+                let mut bi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: SW,
+                        biHeight: -SH,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut px = [0u8; (SW * SH * 4) as usize];
+                if GetDIBits(mem, bmp, 0, SH as u32, Some(px.as_mut_ptr() as _), &mut bi, DIB_RGB_COLORS) > 0 {
+                    let mut sum = 0.0f32;
+                    for p in px.chunks_exact(4) {
+                        let (b, g, r) = (p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+                        sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    }
+                    out = Some((sum / (SW * SH) as f32).clamp(0.0, 1.0));
+                }
+            }
+            let _ = SelectObject(mem, prev);
+        }
+        if !bmp.is_invalid() {
+            let _ = DeleteObject(bmp.into());
+        }
+        if !mem.is_invalid() {
+            let _ = DeleteDC(mem);
+        }
+        let _ = ReleaseDC(None, screen);
+        out
+    }
+}
+
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
     if let Some((exe, args)) = crate::winrust::redirect_open(target) {

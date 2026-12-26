@@ -183,6 +183,8 @@ pub struct Painter<'a> {
     base: Matrix3x2,
     pub scale: f32,
     pub size: (f32, f32),
+    /// Add a subtle protective shadow/halo behind glyphs over ultra-clear Liquid Glass.
+    pub contrast_halo: bool,
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
@@ -204,7 +206,7 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, size, contrast_halo: false, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
@@ -347,6 +349,21 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            if self.contrast_halo && t.color.a >= 0.4 {
+                let lum = t.color.luminance();
+                let halo = if lum > 0.45 {
+                    Some((Color::BLACK.alpha(0.38 * t.color.a), 0.85))
+                } else if lum < 0.22 {
+                    Some((Color::WHITE.alpha(0.45 * t.color.a), 0.65))
+                } else {
+                    None
+                };
+                if let Some((hc, dy)) = halo {
+                    if let Some(hb) = self.brush(hc) {
+                        self.dc.DrawTextLayout(v2(a.x, a.y + dy), &l, &hb, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    }
+                }
+            }
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
@@ -366,8 +383,25 @@ impl<'a> Painter<'a> {
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
+            let encoded = glyph.encode_utf16(&mut buf);
             let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            if self.contrast_halo && col.a >= 0.4 {
+                let lum = col.luminance();
+                let halo = if lum > 0.45 {
+                    Some((Color::BLACK.alpha(0.36 * col.a), 0.85))
+                } else if lum < 0.22 {
+                    Some((Color::WHITE.alpha(0.42 * col.a), 0.65))
+                } else {
+                    None
+                };
+                if let Some((hc, dy)) = halo {
+                    if let Some(hb) = self.brush(hc) {
+                        let shifted = rect(grow.x, grow.y + dy, grow.w, grow.h);
+                        self.dc.DrawText(encoded, &f, &r(shifted), &hb, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+                    }
+                }
+            }
+            self.dc.DrawText(encoded, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {

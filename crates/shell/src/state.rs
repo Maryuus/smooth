@@ -336,6 +336,12 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// Optional adapted palette for the top Dynamic Island when its background brightness differs from the bottom bar.
+    pub pill_pal: Option<Palette>,
+    /// Sampled background darkness behind the bottom bar (`true` = dark bg -> white ink) in clear Liquid Glass mode.
+    pub bar_dark: Option<bool>,
+    /// Sampled background darkness behind the top Dynamic Island (`true` = dark bg -> white ink).
+    pub pill_dark: Option<bool>,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -429,6 +435,9 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            pill_pal: None,
+            bar_dark: None,
+            pill_dark: None,
             cfg,
             look,
             accent,
@@ -576,6 +585,13 @@ impl State {
             all
         } else {
             own
+        }
+    }
+    pub fn palette_for(&self, w: &What) -> Palette {
+        if matches!(w, What::Island(smooth_core::config::Island::Pill)) {
+            self.pill_pal.unwrap_or(self.pal)
+        } else {
+            self.pal
         }
     }
     pub fn pill(&self) -> Pill {
