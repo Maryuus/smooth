@@ -1,0 +1,61 @@
+name: Build WinRust Smooth Release
+
+on:
+  push:
+    tags:
+      - 'v*-winrust*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.5.0-winrust.2). Leave empty for artifact-only build.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust GNU toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        shell: pwsh
+        run: cargo test --workspace --target x86_64-pc-windows-gnu
+
+      - name: Build release binary
+        shell: pwsh
+        run: cargo build --release --target x86_64-pc-windows-gnu
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smooth-winrust-x64
+          path: |
+            target/x86_64-pc-windows-gnu/release/smooth.exe
+            winrust/install-smooth-winrust.ps1
+            winrust/restore-winrust-topbar.ps1
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          gh release create $tag `
+            target/x86_64-pc-windows-gnu/release/smooth.exe `
+            winrust/install-smooth-winrust.ps1 `
+            winrust/restore-winrust-topbar.ps1 `
+            --title "Smooth for WinRust ($tag)" `
+            --generate-notes
