@@ -1038,6 +1038,7 @@ impl App {
                 self.close(false);
                 util::open("ms-screenclip:");
             }
+            Key::NextLayout => self.next_layout(),
             Key::CapsLock(on) => {
                 use crate::ui::g;
                 self.flash_status(

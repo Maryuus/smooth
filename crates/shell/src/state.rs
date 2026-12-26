@@ -55,6 +55,7 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    Keyboard,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +205,8 @@ pub enum Act {
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
+    Layout(isize),
+    NextLayout,
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
@@ -403,6 +406,8 @@ pub struct State {
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
+    pub layouts: Vec<os::util::KeyboardLayout>,
+    pub layout: isize,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
@@ -501,6 +506,8 @@ impl State {
             screens: vec![],
             mode: None,
             plans: vec![],
+            layouts: vec![],
+            layout: 0,
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),

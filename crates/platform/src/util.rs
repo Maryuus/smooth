@@ -422,6 +422,131 @@ pub fn give_back() {
     }
 }
 
+/// An installed Windows keyboard layout (`HKL`) with its human-readable name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyboardLayout {
+    pub hkl: isize,
+    pub name: String,
+    pub short: String,
+}
+
+fn reg_sz(root: HKEY, sub: &str, value: &str) -> Option<String> {
+    let sub_w = HSTRING::from(sub);
+    let val_w = HSTRING::from(value);
+    let mut buf = [0u16; 128];
+    let mut bytes = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(root, &sub_w, &val_w, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut bytes)).ok().ok()?;
+    }
+    let s = text(&buf);
+    (!s.is_empty()).then_some(s)
+}
+
+fn layout_name_for_hkl(hkl: isize) -> String {
+    let raw = hkl as usize;
+    let lo = raw & 0xFFFF;
+    let hi = (raw >> 16) & 0xFFFF;
+    let dev = if hi != 0 { hi } else { lo };
+    if (dev & 0xF000) == 0xF000 {
+        let want = format!("{:04x}", dev & 0x0FFF);
+        unsafe {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts"), Some(0), KEY_READ, &mut key).is_ok() {
+                let mut found = None;
+                for i in 0.. {
+                    let mut name_buf = [0u16; 32];
+                    let mut len = name_buf.len() as u32;
+                    if RegEnumKeyExW(key, i, Some(PWSTR(name_buf.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                        break;
+                    }
+                    let klid = String::from_utf16_lossy(&name_buf[..len as usize]);
+                    let sub = format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{klid}");
+                    if reg_sz(HKEY_LOCAL_MACHINE, &sub, "Layout Id").is_some_and(|id| id.eq_ignore_ascii_case(&want)) {
+                        found = reg_sz(HKEY_LOCAL_MACHINE, &sub, "Layout Text");
+                        break;
+                    }
+                }
+                let _ = RegCloseKey(key);
+                if let Some(s) = found {
+                    return s;
+                }
+            }
+        }
+    } else {
+        let sub = format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{:08x}", dev);
+        if let Some(s) = reg_sz(HKEY_LOCAL_MACHINE, &sub, "Layout Text") {
+            return s;
+        }
+    }
+    format!("0x{:04X}", dev)
+}
+
+fn short_layout_label(name: &str) -> String {
+    let up = name.to_uppercase();
+    for tag in ["AZERTY", "QWERTY", "QWERTZ", "BÉPO", "BEPO", "DVORAK", "COLEMAK"] {
+        if up.contains(tag) {
+            return tag.to_string();
+        }
+    }
+    if up.contains("UNITED KINGDOM EXTENDED") {
+        return "UK Ext".into();
+    }
+    if up.contains("UNITED KINGDOM") {
+        return "UK".into();
+    }
+    if up.contains("US-INTERNATIONAL") {
+        return "US Int".into();
+    }
+    let word = name.split([' ', '(', '-', '/']).find(|s| !s.is_empty()).unwrap_or(name);
+    word.chars().take(7).collect()
+}
+
+/// Every keyboard layout currently loaded in the user's Windows session.
+pub fn keyboard_layouts() -> Vec<KeyboardLayout> {
+    unsafe {
+        let n = GetKeyboardLayoutList(None);
+        if n <= 0 {
+            return vec![];
+        }
+        let mut list = vec![HKL::default(); n as usize];
+        let got = GetKeyboardLayoutList(Some(&mut list));
+        list.truncate(got.max(0) as usize);
+        let mut out = Vec::with_capacity(list.len());
+        for h in list {
+            let hkl = h.0 as isize;
+            if out.iter().any(|x: &KeyboardLayout| x.hkl == hkl) {
+                continue;
+            }
+            let name = layout_name_for_hkl(hkl);
+            let short = short_layout_label(&name);
+            out.push(KeyboardLayout { hkl, name, short });
+        }
+        out
+    }
+}
+
+/// The active keyboard layout (`HKL`) of `hwnd_id` (or the calling thread if `hwnd_id == 0`).
+pub fn active_keyboard_layout(hwnd_id: isize) -> isize {
+    unsafe {
+        let tid = if hwnd_id != 0 { GetWindowThreadProcessId(hwnd(hwnd_id), None) } else { 0 };
+        GetKeyboardLayout(tid).0 as isize
+    }
+}
+
+/// Switch the keyboard layout for the target windows, Smooth itself, and future windows.
+pub fn set_keyboard_layout(hkl: isize, windows: &[isize]) {
+    unsafe {
+        let mut raw = HKL(hkl as _);
+        let _ = ActivateKeyboardLayout(raw, KLF_SETFORPROCESS);
+        let _ = SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, Some(&mut raw as *mut _ as _), SPIF_SENDCHANGE);
+        for &w in windows {
+            if w != 0 {
+                let _ = PostMessageW(Some(hwnd(w)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

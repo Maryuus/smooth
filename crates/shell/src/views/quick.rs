@@ -61,6 +61,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Keyboard => (PAD * 2.0 + 48.0 + st.layouts.len().max(1) as f32 * 44.0 + 44.0).min(460.0),
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -88,6 +89,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Keyboard => keyboard(ui, a),
     }
 }
 
@@ -123,7 +125,7 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
 }
 
-fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
+fn small<'a, 'p>(ui: &'a mut Ui<'_, 'p>, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) -> &'a mut Spot {
     let c = ui.c;
     let lit = on == Some(true);
     ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
@@ -133,6 +135,7 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
+    s
 }
 
 pub fn mode_name(m: Mode) -> &'static str {
@@ -245,24 +248,28 @@ fn main(ui: &mut Ui, mut a: Rect) {
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
-        (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
-        (g::BRUSH, if st.theme_dark { tr("Dark") } else { tr("Light") }, Some(st.theme_dark), {
+    let kb_label = st.layouts.iter().find(|l| l.hkl == st.layout).map_or(tr("Keyboard"), |l| l.short.as_str()).to_string();
+    let tiles: [(char, String, Option<bool>, Act, Act); 8] = [
+        (g::BELL, tr("Quiet").into(), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true)), Act::None),
+        (g::FOCUS, tr("Focus").into(), Some(focus), if focus { Act::TimerStop } else { Act::Focus }, Act::None),
+        (g::BRUSH, if st.theme_dark { tr("Dark") } else { tr("Light") }.into(), Some(st.theme_dark), {
             let dark = st.theme_dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
-        }),
-        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
-        (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
-        (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
+        }, Act::None),
+        (g::PICTURE, tr("Screenshot").into(), None, Act::Url("ms-screenclip:".into()), Act::None),
+        (g::PICKER, tr("Colour picker").into(), None, Act::ColorPicker, Act::None),
+        (g::NIGHT, tr("Night light").into(), None, Act::Url("ms-settings:nightlight".into()), Act::None),
+        (g::KEYBOARD, kb_label, None, Act::Open(What::Quick(Quick::Keyboard)), Act::NextLayout),
+        (g::ACCESS, tr("Accessibility").into(), None, Act::Url("ms-settings:easeofaccess".into()), Act::None),
     ];
     let mut it = tiles.into_iter();
     for _ in 0..2 {
         for r in a.cut_top(66.0).columns(4, 8.0) {
-            if let Some((gl, l, on, act)) = it.next() {
-                small(ui, r, gl, l, on, act);
+            if let Some((gl, l, on, act, alt)) = it.next() {
+                let s = small(ui, r, gl, &l, on, act);
+                if !matches!(alt, Act::None) {
+                    s.alt = alt;
+                }
             }
         }
         a.cut_top(8.0);
@@ -340,6 +347,17 @@ fn power(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(8.0);
     ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+}
+
+fn keyboard(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    head(ui, &mut a, tr("Keyboard"), None);
+    for l in &st.layouts {
+        let r = a.cut_top(44.0).inset(0.0, 2.0);
+        choice(ui, r, &l.name, l.hkl == st.layout, Act::Layout(l.hkl));
+    }
+    a.cut_top(8.0);
+    ui.button(a.cut_top(36.0), None, tr("Language settings"), Kind::Normal, Act::Url("ms-settings:regionlanguage".into()));
 }
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {

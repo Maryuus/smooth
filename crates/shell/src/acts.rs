@@ -314,6 +314,8 @@ impl App {
                 self.st.mode = power::mode();
                 self.dirty |= topic::POWER;
             }
+            Act::Layout(hkl) => self.switch_layout(hkl),
+            Act::NextLayout => self.next_layout(),
 
             Act::Tray(i) => {
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());

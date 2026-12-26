@@ -251,6 +251,8 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.mode = power::mode();
+        st.layouts = util::keyboard_layouts();
+        st.layout = util::active_keyboard_layout(wins::foreground());
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
@@ -1668,6 +1670,38 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
+    pub fn refresh_layouts(&mut self) {
+        self.st.layouts = util::keyboard_layouts();
+        let fg = wins::foreground();
+        let target = if fg != 0 && !self.screens.iter().any(|s| s.input == fg) { fg } else { self.before };
+        self.st.layout = util::active_keyboard_layout(target);
+    }
+    pub fn switch_layout(&mut self, hkl: isize) {
+        let mut targets: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+        let fg = wins::foreground();
+        if fg != 0 && !self.screens.iter().any(|s| s.input == fg) && !targets.contains(&fg) {
+            targets.push(fg);
+        }
+        if self.before != 0 && !targets.contains(&self.before) {
+            targets.push(self.before);
+        }
+        util::set_keyboard_layout(hkl, &targets);
+        self.st.layout = hkl;
+        self.dirty |= topic::VIEW;
+        if let Some(l) = self.st.layouts.iter().find(|l| l.hkl == hkl).cloned() {
+            self.flash_status(crate::ui::g::KEYBOARD, l.name, StatusTone::Accent, None, 1800);
+        }
+    }
+    pub fn next_layout(&mut self) {
+        self.refresh_layouts();
+        if self.st.layouts.len() < 2 {
+            return;
+        }
+        let pos = self.st.layouts.iter().position(|l| l.hkl == self.st.layout).unwrap_or(0);
+        let next = self.st.layouts[(pos + 1) % self.st.layouts.len()].hkl;
+        self.switch_layout(next);
+    }
+
     fn power(&mut self) {
         let old = self.st.battery;
         let b = power::battery();
@@ -1680,7 +1714,13 @@ impl App {
                     if cur.plugged {
                         self.flash_status(g::BOLT, format!("{} · {}%", tr("Charging"), cur.percent), StatusTone::Good, None, 2000);
                     } else {
-                        let tone = if cur.percent <= 20 { StatusTone::Warn } else { StatusTone::Neutral };
+                        let tone = if cur.percent <= 10 {
+                            StatusTone::Bad
+                        } else if cur.percent <= 20 {
+                            StatusTone::Warn
+                        } else {
+                            StatusTone::Neutral
+                        };
                         self.flash_status(crate::views::bar::battery_glyph(&cur), format!("{} · {}%", tr("On battery"), cur.percent), tone, None, 2000);
                     }
                 } else if prev.saver != cur.saver {
@@ -1834,6 +1874,7 @@ impl App {
             What::Quick(q) => {
                 self.st.mode = power::mode();
                 self.st.plans = power::plans();
+                self.refresh_layouts();
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {

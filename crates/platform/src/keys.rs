@@ -35,6 +35,8 @@ pub enum Key {
     Snap(crate::winrust::Snap),
     /// PrintScreen / Win+Shift+S screenshot trigger when `explorer.exe` is not running.
     Snip,
+    /// Win+Space keyboard layout switch when `explorer.exe` is not running.
+    NextLayout,
     /// Caps Lock state toggled (`true` = Caps Lock now on).
     CapsLock(bool),
 }
@@ -209,6 +211,7 @@ impl Machine {
                     0x42 if !self.shift => Some(Key::Tray),
                     // Win+Shift+S is handled by explorer.exe normally; dispatch it ourselves in WinRust mode.
                     0x53 if self.shift && crate::winrust::enabled() => Some(Key::Snip),
+                    0x20 if !self.shift && crate::winrust::enabled() => Some(Key::NextLayout),
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     0x52 if !self.shift && crate::winrust::enabled() => Some(Key::Run),
                     0x25 if !self.shift && crate::winrust::enabled() => Some(Key::Snap(crate::winrust::Snap::Left)),

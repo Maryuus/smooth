@@ -528,3 +528,5 @@ Quiet on = Nie przeszkadzać włączone
 Quiet off = Nie przeszkadzać wyłączone
 Mic = Mikrofon
 Camera = Kamera
+Keyboard = Klawiatura
+Language settings = Ustawienia języka
