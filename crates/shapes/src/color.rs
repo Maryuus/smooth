@@ -147,14 +147,26 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::with_ink(dark, dark, accent, strength)
+    }
+    /// Builds a palette whose glass tint follows `glass_dark` (the user's chosen theme)
+    /// while typography, icons, controls, and optical rim follow `ink_dark` so text stays
+    /// crisp over both bright and dark windows behind clear Liquid Glass.
+    pub fn with_ink(glass_dark: bool, ink_dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.02, 0.95);
-        let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
-        if dark {
+        let (tint, solid) = if glass_dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
             let deep = Color::from_hsl(h, 0.20, 0.055);
+            ((base.alpha(strength), deep.alpha((strength + 0.06).min(0.95))), Color::from_hsl(h, 0.10, 0.09))
+        } else {
+            let base = Color::from_hsl(h, 0.22, 0.98);
+            ((base.alpha(strength), base.mix(Color::from_hsl(h, 0.28, 0.92), 0.5).alpha((strength + 0.05).min(0.95))), Color::from_hsl(h, 0.16, 0.95))
+        };
+        let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        if ink_dark {
             Self {
-                dark,
+                dark: true,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
                 faint: Color::WHITE.alpha(0.42),
@@ -166,34 +178,33 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.06).min(0.95))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
+                tint,
+                solid,
                 rim: Color::WHITE.alpha(0.42),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
             }
         } else {
-            let base = Color::from_hsl(h, 0.22, 0.98);
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
             Self {
-                dark,
+                dark: false,
                 text: rgb(0x16161a),
                 dim: Color::BLACK.alpha(0.62),
                 faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.32),
+                card: Color::WHITE.alpha(if glass_dark { 0.24 } else { 0.32 }),
                 track: Color::BLACK.alpha(0.08),
                 well: Color::BLACK.alpha(0.055),
-                raised: Color::WHITE.alpha(0.76),
+                raised: Color::WHITE.alpha(if glass_dark { 0.62 } else { 0.76 }),
                 glow: Color::BLACK.alpha(0.045),
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.28, 0.92), 0.5).alpha((strength + 0.05).min(0.95))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
+                tint,
+                solid,
                 rim: Color::WHITE.alpha(0.88),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
@@ -240,5 +251,22 @@ mod tests {
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }
+    }
+    #[test]
+    fn adaptive_ink_keeps_theme_glass_tint() {
+        let acc = rgb(0x7aa2f7);
+        let dark_base = Palette::new(true, acc, 0.25);
+        let dark_glass_dark_ink = Palette::with_ink(true, false, acc, 0.25);
+        assert_eq!(dark_glass_dark_ink.tint, dark_base.tint);
+        assert_eq!(dark_glass_dark_ink.solid, dark_base.solid);
+        assert!(!dark_glass_dark_ink.dark);
+        assert!(dark_glass_dark_ink.text.contrast(Color::WHITE) > 10.0);
+
+        let light_base = Palette::new(false, acc, 0.25);
+        let light_glass_white_ink = Palette::with_ink(false, true, acc, 0.25);
+        assert_eq!(light_glass_white_ink.tint, light_base.tint);
+        assert_eq!(light_glass_white_ink.solid, light_base.solid);
+        assert!(light_glass_white_ink.dark);
+        assert!(light_glass_white_ink.text.contrast(Color::BLACK) > 10.0);
     }
 }

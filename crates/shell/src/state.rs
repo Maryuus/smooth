@@ -336,12 +336,18 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
-    /// Optional adapted palette for the top Dynamic Island when its background brightness differs from the bottom bar.
+    /// Optional adapted palette for resting bottom bar islands when clear glass sits over contrasting backgrounds.
+    pub bar_pal: Option<Palette>,
+    /// Optional adapted palette for the resting top Dynamic Island when its background brightness differs.
     pub pill_pal: Option<Palette>,
-    /// Sampled background darkness behind the bottom bar (`true` = dark bg -> white ink) in clear Liquid Glass mode.
+    /// Optional adapted palette for open panels in ultra-clear Liquid Glass (`tint < 0.25`).
+    pub panel_pal: Option<Palette>,
+    /// Sampled ink polarity behind the bottom bar (`true` = white ink, `false` = dark ink).
     pub bar_dark: Option<bool>,
-    /// Sampled background darkness behind the top Dynamic Island (`true` = dark bg -> white ink).
+    /// Sampled ink polarity behind the top Dynamic Island (`true` = white ink, `false` = dark ink).
     pub pill_dark: Option<bool>,
+    /// Sampled ink polarity behind an open panel when ultra-clear Liquid Glass is active.
+    pub panel_dark: Option<bool>,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -435,9 +441,12 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            bar_pal: None,
             pill_pal: None,
+            panel_pal: None,
             bar_dark: None,
             pill_dark: None,
+            panel_dark: None,
             cfg,
             look,
             accent,
@@ -587,11 +596,14 @@ impl State {
             own
         }
     }
+    pub fn contrast_halo(&self) -> bool {
+        self.look.transparency && self.cfg.look.glass == smooth_core::config::Glass::Live && self.cfg.look.tint < 0.38
+    }
     pub fn palette_for(&self, w: &What) -> Palette {
-        if matches!(w, What::Island(smooth_core::config::Island::Pill)) {
-            self.pill_pal.unwrap_or(self.pal)
-        } else {
-            self.pal
+        match w {
+            What::Island(smooth_core::config::Island::Pill) => self.pill_pal.unwrap_or(self.pal),
+            What::Island(_) => self.bar_pal.unwrap_or(self.pal),
+            _ => self.panel_pal.unwrap_or(self.pal),
         }
     }
     pub fn pill(&self) -> Pill {

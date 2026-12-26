@@ -1118,8 +1118,7 @@ impl App {
             Theme::Light => false,
             Theme::Auto => sys.dark,
         };
-        let adaptive = sys.transparency && cfg.look.glass == Glass::Live && cfg.look.tint < 0.45;
-        let dark = if adaptive { self.st.bar_dark.unwrap_or(base_dark) } else { base_dark };
+        let adaptive = sys.transparency && cfg.look.glass == Glass::Live && cfg.look.tint < 0.65;
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
             c => Color::parse(c),
@@ -1134,22 +1133,32 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::new(base_dark, accent, cfg.look.tint);
+        self.st.bar_pal = if adaptive {
+            self.st.bar_dark.filter(|&d| d != base_dark).map(|d| Palette::with_ink(base_dark, d, accent, cfg.look.tint))
+        } else {
+            None
+        };
         self.st.pill_pal = if adaptive && cfg.bar.top_pill {
-            let p_dark = self.st.pill_dark.unwrap_or(dark);
-            (p_dark != dark).then(|| Palette::new(p_dark, accent, cfg.look.tint))
+            self.st.pill_dark.filter(|&d| d != base_dark).map(|d| Palette::with_ink(base_dark, d, accent, cfg.look.tint))
+        } else {
+            None
+        };
+        self.st.panel_pal = if adaptive && cfg.look.tint < 0.25 {
+            self.st.panel_dark.filter(|&d| d != base_dark).map(|d| Palette::with_ink(base_dark, d, accent, cfg.look.tint))
         } else {
             None
         };
     }
-    /// Samples the live brightness behind clear Liquid Glass (bar & top Dynamic Island independently)
-    /// and flips ink polarity with hysteresis so text never disappears against bright or dark windows.
+    /// Samples the live brightness behind clear Liquid Glass (bar, top Dynamic Island, and
+    /// ultra-clear panels independently) and flips ink polarity with hysteresis using the
+    /// effective luminance through the glass tint so text stays crisp while glass follows the theme.
     fn adapt_contrast(&mut self) {
-        let adaptive = self.st.look.transparency && self.st.cfg.look.glass == Glass::Live && self.st.cfg.look.tint < 0.45;
+        let adaptive = self.st.look.transparency && self.st.cfg.look.glass == Glass::Live && self.st.cfg.look.tint < 0.65;
         if !adaptive {
-            if self.st.bar_dark.take().is_some() || self.st.pill_dark.take().is_some() {
+            if self.st.bar_dark.take().is_some() || self.st.pill_dark.take().is_some() || self.st.panel_dark.take().is_some() {
                 self.look();
-                self.restyle();
+                self.dirty |= topic::VIEW;
             }
             return;
         }
@@ -1160,14 +1169,17 @@ impl App {
         if self.covered.contains(&s.m.id) {
             return;
         }
+        let base_dark = self.st.pal.dark;
+        let tint_l = if base_dark { 0.075 } else { 0.96 };
+        let alpha = (self.st.cfg.look.tint + 0.03).clamp(0.02, 0.95);
         let decide = |cur: Option<bool>, lum: f32| -> bool {
-            match cur {
-                Some(true) => lum <= 0.56,
-                Some(false) => lum < 0.42,
-                None => lum < 0.50,
+            let eff = lum * (1.0 - alpha) + tint_l * alpha;
+            match cur.unwrap_or(base_dark) {
+                true => eff <= 0.56,
+                false => eff < 0.44,
             }
         };
-        // Sample behind the bottom/main bar strip (centred 400 px strip).
+        // Sample behind the bottom/main bar strip (centred 420 px strip).
         let (bl, bt, br, bb) = s.area(&self.st);
         let bw = (br - bl).min(420).max(40);
         let bx = (bl + br - bw) / 2;
@@ -1196,9 +1208,44 @@ impl App {
         } else if self.st.pill_dark.take().is_some() {
             changed = true;
         }
+        // Only adapt open panel ink when the glass is ultra-clear (< 25% tint); otherwise open
+        // menus always strictly follow the user's chosen theme palette (`st.pal`).
+        if self.st.cfg.look.tint < 0.25 {
+            if let Some(p) = &self.shown.panel {
+                if let Some(ov) = self.screen(p.monitor) {
+                    let (rw, rh) = crate::views::size(&self.st, &self.gfx.shared, ov.ctx, &p.what);
+                    let w = (rw * ov.scale).round() as i32;
+                    let h = (rh * ov.scale).round() as i32;
+                    let (x, y) = if crate::overlay::in_the_middle(&p.what) {
+                        (ov.m.x + (ov.m.w - w) / 2, ov.m.y + (ov.m.h - h) / 2)
+                    } else if self.st.cfg.bar.top_pill && crate::overlay::panel_owner(&p.what) == Some(Island::Pill) {
+                        (ov.m.x + (ov.m.w - w) / 2, ov.m.y + (10.0 * ov.scale).round() as i32)
+                    } else {
+                        let fx = ov.m.x + (p.from.cx() * ov.scale).round() as i32 - w / 2;
+                        let fy = if self.st.cfg.bar.edge == Edge::Bottom {
+                            ov.m.y + ov.m.h - h - (10.0 * ov.scale).round() as i32
+                        } else {
+                            ov.m.y + (10.0 * ov.scale).round() as i32
+                        };
+                        (fx.clamp(ov.m.x, (ov.m.x + ov.m.w - w).max(ov.m.x)), fy.clamp(ov.m.y, (ov.m.y + ov.m.h - h).max(ov.m.y)))
+                    };
+                    if let Some(lum) = util::sample_luminance(x, y, w.max(32), h.max(32)) {
+                        let next = Some(decide(self.st.panel_dark, lum));
+                        if next != self.st.panel_dark {
+                            self.st.panel_dark = next;
+                            changed = true;
+                        }
+                    }
+                }
+            } else if self.st.panel_dark.take().is_some() {
+                changed = true;
+            }
+        } else if self.st.panel_dark.take().is_some() {
+            changed = true;
+        }
         if changed {
             self.look();
-            self.restyle();
+            self.dirty |= topic::VIEW;
         }
     }
     /// Without transparency in Windows there is nothing to blur.
@@ -1610,6 +1657,9 @@ impl App {
         if fresh || was {
             self.prepare(&what);
         }
+        if self.st.cfg.look.tint < 0.25 {
+            self.adapt_contrast();
+        }
         self.dirty |= topic::VIEW;
         if what != What::Switcher && !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
@@ -1628,6 +1678,9 @@ impl App {
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
+        if self.st.cfg.look.tint < 0.25 {
+            self.adapt_contrast();
+        }
         self.dirty |= topic::VIEW;
     }
     /// Have ready what a panel is going to show.
@@ -1703,6 +1756,9 @@ impl App {
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;
+        if self.st.panel_dark.take().is_some() {
+            self.look();
+        }
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
@@ -2038,6 +2094,12 @@ impl App {
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
+            }
+            if was.look.theme != now.look.theme || was.look.tint != now.look.tint || was.look.glass != now.look.glass {
+                self.st.bar_dark = None;
+                self.st.pill_dark = None;
+                self.st.panel_dark = None;
+                self.later(Tick::Look, 40);
             }
             self.look();
             if was.look.glass != now.look.glass {
