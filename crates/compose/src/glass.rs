@@ -47,7 +47,7 @@ pub struct GlassStyle {
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
+        let (reach, corner) = ((24.0 * scale).round(), (20.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
         let px = shadow_pixels(n, reach, corner, strength);
@@ -56,6 +56,7 @@ impl GlassStyle {
         layer.stretch()?;
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
+        nine.SetIsCenterHollow(true)?;
         nine.SetSource(layer.brush())?;
         Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, live: RefCell::new(None) })
     }
@@ -82,14 +83,19 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     let edge = half - reach;
     let mut out = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
+        // Natural top-lit elevation: whisper-soft above, fuller below, without offsetting into the glass.
+        let vertical = 0.42 + 0.58 * (y as f32 / n.max(1) as f32);
         for x in 0..n {
             let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
             let (qx, qy) = (px - edge + corner, py - edge + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            // Strictly hollow inside the transparent glass (d <= -0.5 -> 0), then smooth outer feather.
+            let outside = ((d + 0.5) / 3.0).clamp(0.0, 1.0);
+            let ramp = outside * outside * (3.0 - 2.0 * outside);
+            let t = (d.max(0.0) / reach).clamp(0.0, 1.0);
+            let soft = (1.0 - t).powi(3) * 0.34;
+            let tight = (1.0 - (d.max(0.0) / (reach * 0.28)).clamp(0.0, 1.0)).powi(2) * 0.14;
+            let a = (ramp * (soft + tight) * vertical * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
     }
@@ -167,13 +173,14 @@ impl Glass {
         let above = c.CreateContainerVisual()?;
 
         let rim = c.CreateShapeVisual()?;
-        rim.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        rim.StartAnimation(h!("Offset"), &pos3)?;
+        rim.StartAnimation(h!("Size"), &size)?;
         let line = c.CreateRoundedRectangleGeometry()?;
-        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
+        line.SetOffset(Vector2 { X: 0.5, Y: 0.5 })?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
-        shape.SetStrokeThickness(1.25)?;
+        shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
 
         let kids = root.Children()?;
@@ -248,48 +255,52 @@ impl Glass {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+            self.backdrop.SetSize(self.content.Parent()?.cast::<Visual>()?.Size()?)?;
         } else {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
-        // Liquid Glass 4-stop optical meniscus: specular top highlight + ultra-clear body + gentle caustic base.
+        // Silky Liquid Glass meniscus: subtle top light sheen + crystal clear body, no harsh banding.
         let clear = (1.0 - p.tint.0.a).clamp(0.0, 1.0);
         let top_sheen = if p.dark {
-            p.tint.0.mix(Color::WHITE.alpha((p.tint.0.a + 0.16 * clear).min(0.95)), 0.32 * clear)
+            p.tint.0.mix(Color::WHITE.alpha((p.tint.0.a + 0.07 * clear).min(0.95)), 0.22 * clear)
         } else {
-            p.tint.0.mix(Color::WHITE.alpha((p.tint.0.a + 0.28 * clear).min(0.95)), 0.45 * clear)
+            p.tint.0.mix(Color::WHITE.alpha((p.tint.0.a + 0.11 * clear).min(0.95)), 0.26 * clear)
         };
-        let bot_caustic = p.tint.1.mix(Color::WHITE.alpha((p.tint.1.a + 0.08 * clear).min(0.95)), 0.18 * clear);
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         let stops = tint.ColorStops()?;
         stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(top_sheen))?)?;
-        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.20, ui_color(p.tint.0))?)?;
-        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.84, ui_color(p.tint.1))?)?;
-        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(bot_caustic))?)?;
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.24, ui_color(p.tint.0))?)?;
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
-        // Specular refractive glass rim: bright top light catch, translucent middle, subtle bottom bounce.
+        // Crisp 1 px optical glass rim mapped to EACH island's own bounds (not the whole screen).
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         let rstops = rim.ColorStops()?;
-        rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.48, ui_color(p.rim.alpha(p.rim.a * 0.22)))?)?;
-        rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.60)))?)?;
+        if p.dark {
+            rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::WHITE.alpha(0.30)))?)?;
+            rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.45, ui_color(Color::WHITE.alpha(0.08)))?)?;
+            rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::WHITE.alpha(0.16)))?)?;
+        } else {
+            rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::WHITE.alpha(0.72)))?)?;
+            rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.45, ui_color(Color::BLACK.alpha(0.06)))?)?;
+            rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::BLACK.alpha(0.13)))?)?;
+        }
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
+        // Zero vertical offset so the hollow shadow NEVER bleeds inside the clear glass.
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r}, 0)")))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
-        self.rim.SetSize(s)?;
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }
 
