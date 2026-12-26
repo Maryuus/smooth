@@ -67,7 +67,8 @@ impl GlassStyle {
         }
         let behind = c.CreateHostBackdropBrush().ok()?;
         let src = CompositionEffectSourceParameter::Create(h!("behind")).ok()?;
-        let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, if dark { 1.55 } else { 1.35 });
+        // Richer saturation makes blurred colours behind crystal-clear Liquid Glass glow vividly.
+        let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>().ok()?, if dark { 1.85 } else { 1.65 });
         let brush = c.CreateEffectFactory(&fx).ok()?.CreateBrush().ok()?;
         brush.SetSourceParameter(h!("behind"), &behind).ok()?;
         let out: CompositionBrush = brush.cast().ok()?;
@@ -172,7 +173,7 @@ impl Glass {
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
         line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
-        shape.SetStrokeThickness(1.0)?;
+        shape.SetStrokeThickness(1.25)?;
         rim.Shapes()?.Append(&shape)?;
 
         let kids = root.Children()?;
@@ -252,18 +253,32 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
+        // Liquid Glass 4-stop optical meniscus: specular top highlight + ultra-clear body + gentle caustic base.
+        let clear = (1.0 - p.tint.0.a).clamp(0.0, 1.0);
+        let top_sheen = if p.dark {
+            p.tint.0.mix(Color::WHITE.alpha((p.tint.0.a + 0.16 * clear).min(0.95)), 0.32 * clear)
+        } else {
+            p.tint.0.mix(Color::WHITE.alpha((p.tint.0.a + 0.28 * clear).min(0.95)), 0.45 * clear)
+        };
+        let bot_caustic = p.tint.1.mix(Color::WHITE.alpha((p.tint.1.a + 0.08 * clear).min(0.95)), 0.18 * clear);
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        let stops = tint.ColorStops()?;
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(top_sheen))?)?;
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.20, ui_color(p.tint.0))?)?;
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.84, ui_color(p.tint.1))?)?;
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(bot_caustic))?)?;
         self.tint.SetBrush(&tint)?;
 
+        // Specular refractive glass rim: bright top light catch, translucent middle, subtle bottom bounce.
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        let rstops = rim.ColorStops()?;
+        rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+        rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.48, ui_color(p.rim.alpha(p.rim.a * 0.22)))?)?;
+        rstops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.60)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;

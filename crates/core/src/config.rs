@@ -451,7 +451,7 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.02, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -541,6 +541,7 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!(Config::parse("[look]\ntint = 0.0\n").look.tint, 0.02);
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

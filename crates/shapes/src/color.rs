@@ -148,7 +148,7 @@ pub struct Palette {
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
+        let strength = strength.clamp(0.02, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
@@ -166,17 +166,15 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
+                tint: (base.alpha(strength), deep.alpha((strength + 0.06).min(0.95))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                rim: Color::WHITE.alpha(0.42),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
             }
         } else {
-            // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let base = Color::from_hsl(h, 0.22, 0.98);
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
@@ -186,17 +184,17 @@ impl Palette {
                 text: rgb(0x16161a),
                 dim: Color::BLACK.alpha(0.62),
                 faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.46),
+                card: Color::WHITE.alpha(0.32),
                 track: Color::BLACK.alpha(0.08),
                 well: Color::BLACK.alpha(0.055),
-                raised: Color::WHITE.alpha(0.88),
+                raised: Color::WHITE.alpha(0.76),
                 glow: Color::BLACK.alpha(0.045),
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.28, 0.92), 0.5).alpha((strength + 0.05).min(0.95))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
+                rim: Color::WHITE.alpha(0.88),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),

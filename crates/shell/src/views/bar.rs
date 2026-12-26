@@ -13,6 +13,7 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
+pub const DI_IDLE_H: f32 = 30.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
@@ -61,9 +62,20 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     (f.x.ceil(), h)
 }
 pub fn pill_height(st: &State) -> f32 {
-    match st.pill() {
-        Pill::Toast => 62.0,
-        _ => PILL_H,
+    if st.cfg.bar.top_pill {
+        match st.pill() {
+            Pill::Idle => DI_IDLE_H,
+            Pill::Volume => 38.0,
+            Pill::Next(_) => 40.0,
+            Pill::Timer => 42.0,
+            Pill::Toast => 62.0,
+            _ => PILL_H,
+        }
+    } else {
+        match st.pill() {
+            Pill::Toast => 62.0,
+            _ => PILL_H,
+        }
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -307,8 +319,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                if !st.cfg.bar.top_pill {
+                    f.gap(7.0);
+                    f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                }
             });
             f.gap(6.0);
             return;
@@ -550,11 +564,33 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            if st.cfg.bar.top_pill {
+                // Compact Dynamic Island at rest: crisp clock + live privacy/unread/paused-media dots.
+                f.gap(13.0);
+                if !st.in_use.camera.is_empty() {
+                    f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.good));
+                    f.gap(5.0);
+                }
+                if !st.in_use.microphone.is_empty() {
+                    f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.warn));
+                    f.gap(5.0);
+                }
+                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.0, 600, c.text);
+                if !st.notes.is_empty() {
+                    f.gap(6.0);
+                    f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 2.8, c.accent));
+                } else if st.track.is_some() {
+                    f.gap(6.0);
+                    f.icon(g::PLAY, 10.5, c.dim);
+                }
+                f.gap(13.0);
+            } else {
+                f.gap(18.0);
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+                f.gap(9.0);
+                f.text(&greeting(st), 13.5, 600, c.text);
+                f.gap(20.0);
+            }
         }
         Pill::Agents => {
             let list = st.busy_agents();
@@ -608,9 +644,21 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
+            f.gap(10.0);
+            if st.cfg.bar.top_pill {
+                f.add(26.0, |ui, r| {
+                    let gl = if t.playing { g::PAUSE } else { g::PLAY };
+                    ui.icon_button(r.center(26.0, 26.0), gl, if t.playing { tr("Pause") } else { tr("Play") }, Act::Media(smooth_platform::media::Cmd::Toggle));
+                });
+                f.add(26.0, |ui, r| {
+                    ui.icon_button(r.center(26.0, 26.0), g::NEXT, tr("Next"), Act::Media(smooth_platform::media::Cmd::Next));
+                });
+                f.gap(6.0);
+            } else {
+                f.gap(4.0);
+            }
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            f.gap(14.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };

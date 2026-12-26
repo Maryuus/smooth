@@ -599,7 +599,7 @@ impl State {
             Pill::Next(i)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if !self.cfg.bar.top_pill && self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
