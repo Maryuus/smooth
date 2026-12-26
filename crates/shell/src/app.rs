@@ -1118,7 +1118,7 @@ impl App {
             Theme::Light => false,
             Theme::Auto => sys.dark,
         };
-        let adaptive = sys.transparency && cfg.look.glass == Glass::Live && cfg.look.tint < 0.65;
+        let adaptive = sys.transparency && cfg.look.glass == Glass::Live && cfg.look.tint < 0.50;
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
             c => Color::parse(c),
@@ -1133,28 +1133,26 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(base_dark, accent, cfg.look.tint);
-        self.st.bar_pal = if adaptive {
-            self.st.bar_dark.filter(|&d| d != base_dark).map(|d| Palette::with_ink(base_dark, d, accent, cfg.look.tint))
-        } else {
-            None
-        };
+        self.st.theme_dark = base_dark;
+        let bar_dark = if adaptive { self.st.bar_dark.unwrap_or(base_dark) } else { base_dark };
+        self.st.pal = Palette::new(bar_dark, accent, cfg.look.tint);
+        self.st.bar_pal = None;
         self.st.pill_pal = if adaptive && cfg.bar.top_pill {
-            self.st.pill_dark.filter(|&d| d != base_dark).map(|d| Palette::with_ink(base_dark, d, accent, cfg.look.tint))
+            self.st.pill_dark.filter(|&d| d != bar_dark).map(|d| Palette::new(d, accent, cfg.look.tint))
         } else {
             None
         };
-        self.st.panel_pal = if adaptive && cfg.look.tint < 0.25 {
-            self.st.panel_dark.filter(|&d| d != base_dark).map(|d| Palette::with_ink(base_dark, d, accent, cfg.look.tint))
+        self.st.panel_pal = if adaptive {
+            self.st.panel_dark.filter(|&d| d != bar_dark).map(|d| Palette::new(d, accent, cfg.look.tint))
         } else {
             None
         };
     }
     /// Samples the live brightness behind clear Liquid Glass (bar, top Dynamic Island, and
-    /// ultra-clear panels independently) and flips ink polarity with hysteresis using the
-    /// effective luminance through the glass tint so text stays crisp while glass follows the theme.
+    /// open panels independently) so glass blends cleanly into bright or dark backgrounds
+    /// without turning grey, while keeping text readable everywhere.
     fn adapt_contrast(&mut self) {
-        let adaptive = self.st.look.transparency && self.st.cfg.look.glass == Glass::Live && self.st.cfg.look.tint < 0.65;
+        let adaptive = self.st.look.transparency && self.st.cfg.look.glass == Glass::Live && self.st.cfg.look.tint < 0.50;
         if !adaptive {
             if self.st.bar_dark.take().is_some() || self.st.pill_dark.take().is_some() || self.st.panel_dark.take().is_some() {
                 self.look();
@@ -1169,14 +1167,11 @@ impl App {
         if self.covered.contains(&s.m.id) {
             return;
         }
-        let base_dark = self.st.pal.dark;
-        let tint_l = if base_dark { 0.075 } else { 0.96 };
-        let alpha = (self.st.cfg.look.tint + 0.03).clamp(0.02, 0.95);
         let decide = |cur: Option<bool>, lum: f32| -> bool {
-            let eff = lum * (1.0 - alpha) + tint_l * alpha;
-            match cur.unwrap_or(base_dark) {
-                true => eff <= 0.56,
-                false => eff < 0.44,
+            match cur {
+                Some(true) => lum <= 0.56,
+                Some(false) => lum < 0.42,
+                None => lum < 0.50,
             }
         };
         // Sample behind the bottom/main bar strip (centred 420 px strip).
@@ -1192,12 +1187,12 @@ impl App {
                 changed = true;
             }
         }
-        // Sample behind the top Dynamic Island independently when enabled.
+        // Sample behind the top Dynamic Island independently when floating at top.
         if self.st.cfg.bar.top_pill {
             let pw = (160.0 * s.scale).round() as i32;
             let ph = (34.0 * s.scale).round() as i32;
             let px = s.m.x + (s.m.w - pw) / 2;
-            let py = s.m.y + (6.0 * s.scale).round() as i32;
+            let py = s.m.y + (self.st.cfg.bar.margin * s.scale).round() as i32;
             if let Some(lum) = util::sample_luminance(px, py, pw, ph) {
                 let next = Some(decide(self.st.pill_dark, lum));
                 if next != self.st.pill_dark {
@@ -1208,37 +1203,34 @@ impl App {
         } else if self.st.pill_dark.take().is_some() {
             changed = true;
         }
-        // Only adapt open panel ink when the glass is ultra-clear (< 25% tint); otherwise open
-        // menus always strictly follow the user's chosen theme palette (`st.pal`).
-        if self.st.cfg.look.tint < 0.25 {
-            if let Some(p) = &self.shown.panel {
-                if let Some(ov) = self.screen(p.monitor) {
-                    let (rw, rh) = crate::views::size(&self.st, &self.gfx.shared, ov.ctx, &p.what);
-                    let w = (rw * ov.scale).round() as i32;
-                    let h = (rh * ov.scale).round() as i32;
-                    let (x, y) = if crate::overlay::in_the_middle(&p.what) {
-                        (ov.m.x + (ov.m.w - w) / 2, ov.m.y + (ov.m.h - h) / 2)
-                    } else if self.st.cfg.bar.top_pill && crate::overlay::panel_owner(&p.what) == Some(Island::Pill) {
-                        (ov.m.x + (ov.m.w - w) / 2, ov.m.y + (10.0 * ov.scale).round() as i32)
+        // Sample behind the currently open panel (Home, Quick, Start, Settings, etc.) so it
+        // blends seamlessly with what is behind it instead of inheriting the top pill's contrast.
+        if let Some(p) = &self.shown.panel {
+            if let Some(ov) = self.screen(p.monitor) {
+                let (rw, rh) = crate::views::size(&self.st, &self.gfx.shared, ov.ctx, &p.what);
+                let w = (rw * ov.scale).round() as i32;
+                let h = (rh * ov.scale).round() as i32;
+                let pad = (self.st.cfg.bar.margin * ov.scale).round() as i32;
+                let (x, y) = if crate::overlay::in_the_middle(&p.what) {
+                    (ov.m.x + (ov.m.w - w) / 2, ov.m.y + (ov.m.h - h) / 2)
+                } else if self.st.cfg.bar.top_pill && crate::overlay::panel_owner(&p.what) == Some(Island::Pill) {
+                    (ov.m.x + (ov.m.w - w) / 2, ov.m.y + pad)
+                } else {
+                    let fx = ov.m.x + (p.from.cx() * ov.scale).round() as i32 - w / 2;
+                    let fy = if self.st.cfg.bar.edge == Edge::Bottom {
+                        ov.m.y + ov.m.h - h - pad
                     } else {
-                        let fx = ov.m.x + (p.from.cx() * ov.scale).round() as i32 - w / 2;
-                        let fy = if self.st.cfg.bar.edge == Edge::Bottom {
-                            ov.m.y + ov.m.h - h - (10.0 * ov.scale).round() as i32
-                        } else {
-                            ov.m.y + (10.0 * ov.scale).round() as i32
-                        };
-                        (fx.clamp(ov.m.x, (ov.m.x + ov.m.w - w).max(ov.m.x)), fy.clamp(ov.m.y, (ov.m.y + ov.m.h - h).max(ov.m.y)))
+                        ov.m.y + pad
                     };
-                    if let Some(lum) = util::sample_luminance(x, y, w.max(32), h.max(32)) {
-                        let next = Some(decide(self.st.panel_dark, lum));
-                        if next != self.st.panel_dark {
-                            self.st.panel_dark = next;
-                            changed = true;
-                        }
+                    (fx.clamp(ov.m.x, (ov.m.x + ov.m.w - w).max(ov.m.x)), fy.clamp(ov.m.y, (ov.m.y + ov.m.h - h).max(ov.m.y)))
+                };
+                if let Some(lum) = util::sample_luminance(x, y, w.max(32), h.max(32)) {
+                    let next = Some(decide(self.st.panel_dark, lum));
+                    if next != self.st.panel_dark {
+                        self.st.panel_dark = next;
+                        changed = true;
                     }
                 }
-            } else if self.st.panel_dark.take().is_some() {
-                changed = true;
             }
         } else if self.st.panel_dark.take().is_some() {
             changed = true;
@@ -1657,7 +1649,7 @@ impl App {
         if fresh || was {
             self.prepare(&what);
         }
-        if self.st.cfg.look.tint < 0.25 {
+        if self.st.cfg.look.tint < 0.50 {
             self.adapt_contrast();
         }
         self.dirty |= topic::VIEW;
@@ -1678,7 +1670,7 @@ impl App {
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
-        if self.st.cfg.look.tint < 0.25 {
+        if self.st.cfg.look.tint < 0.50 {
             self.adapt_contrast();
         }
         self.dirty |= topic::VIEW;
@@ -2122,6 +2114,9 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        } else if was.bar.margin != now.bar.margin {
+            self.reserve();
+            self.dirty |= topic::VIEW;
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

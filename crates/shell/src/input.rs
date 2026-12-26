@@ -45,7 +45,7 @@ pub enum Grab {
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
-const ISLAND_DRAG: f32 = 9.0;
+const ISLAND_DRAG: f32 = 7.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -126,6 +126,14 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (Slot::Bar(Island::Apps), Some(_)) if far > ISLAND_DRAG && win::held(VK_SHIFT) && self.shown.panel.is_none() => {
+                        let place = *place;
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::Apps), false);
+                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.grab = Grab::Island(Island::Apps);
+                        self.drag_island(n, Island::Apps, x);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -133,7 +141,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && !(self.st.cfg.bar.top_pill && *i == Island::Pill) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -541,6 +549,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.02 + 0.93 * v),
+            Slide::Margin => self.set(|c| c.bar.margin = (Bar::MARGIN_MIN + (Bar::MARGIN_MAX - Bar::MARGIN_MIN) * v).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -583,8 +592,14 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let skip_top_pill = self.st.cfg.bar.top_pill;
+        // The first island on the same row to the right of the pointer comes after it.
+        let next = self.screens[n]
+            .bar
+            .iter()
+            .filter(|b| b.0 != i && !(skip_top_pill && b.0 == Island::Pill) && b.1.rect.cx() > x)
+            .min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x))
+            .map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());

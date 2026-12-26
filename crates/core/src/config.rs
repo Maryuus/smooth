@@ -187,6 +187,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Distance between the bar / Dynamic Island and the screen edge, in device-independent pixels.
+    pub margin: f32,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -227,6 +229,8 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const MARGIN_MIN: f32 = 2.0;
+    pub const MARGIN_MAX: f32 = 14.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -350,6 +354,7 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            margin: 4.0,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -452,6 +457,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.02, 0.95) } else { 0.62 };
+        self.bar.margin = if self.bar.margin.is_finite() { self.bar.margin.clamp(Bar::MARGIN_MIN, Bar::MARGIN_MAX).round() } else { 4.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();

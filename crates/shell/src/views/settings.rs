@@ -253,8 +253,63 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            if let Some(q) = l.row(tr("Edge margin"), tr("Distance from the screen edge and maximised windows"), 250.0) {
+                let m = cfg.bar.margin;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::MARGIN_MAX - Bar::MARGIN_MIN;
+                l.ui.slider(slider, (m - Bar::MARGIN_MIN) / range, None, tr("Edge margin"), Slide::Margin);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{} px", m as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
+            l.note(tr("Drag islands along the bar or use arrows below (hold Shift to drag Apps)."));
+            let split_pill = cfg.bar.top_pill && cfg.bar.edge == Edge::Bottom;
+            let row_order: Vec<Island> = cfg
+                .bar
+                .order
+                .iter()
+                .copied()
+                .filter(|i| !(split_pill && *i == Island::Pill) && (*i != Island::Tray || !cfg.bar.tray_pins.is_empty()))
+                .collect();
+            if row_order.len() > 1 {
+                l.section(tr("Order"));
+                for (pos, &isl) in row_order.iter().enumerate() {
+                    if let Some(q) = l.row(island_name(isl), "", 72.0) {
+                        let left_r = rect(q.right() - 68.0, q.cy() - 16.0, 32.0, 32.0);
+                        let right_r = rect(q.right() - 32.0, q.cy() - 16.0, 32.0, 32.0);
+                        if pos > 0 {
+                            let prev = row_order[pos - 1];
+                            l.ui.icon_button(
+                                left_r,
+                                g::LEFT,
+                                tr("Move left"),
+                                Act::Set(Rc::new(move |c| {
+                                    if let (Some(a), Some(b)) = (c.bar.order.iter().position(|x| *x == isl), c.bar.order.iter().position(|x| *x == prev)) {
+                                        c.bar.order.swap(a, b);
+                                    }
+                                })),
+                            );
+                        } else {
+                            l.ui.p.icon(g::LEFT, left_r, 14.0, l.ui.c.faint.alpha(0.28));
+                        }
+                        if pos + 1 < row_order.len() {
+                            let next = row_order[pos + 1];
+                            l.ui.icon_button(
+                                right_r,
+                                g::RIGHT,
+                                tr("Move right"),
+                                Act::Set(Rc::new(move |c| {
+                                    if let (Some(a), Some(b)) = (c.bar.order.iter().position(|x| *x == isl), c.bar.order.iter().position(|x| *x == next)) {
+                                        c.bar.order.swap(a, b);
+                                    }
+                                })),
+                            );
+                        } else {
+                            l.ui.p.icon(g::RIGHT, right_r, 14.0, l.ui.c.faint.alpha(0.28));
+                        }
+                    }
+                }
+            }
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);

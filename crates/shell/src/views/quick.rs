@@ -248,8 +248,8 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let tiles: [(char, &str, Option<bool>, Act); 8] = [
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
-        (g::BRUSH, if st.pal.dark { tr("Dark") } else { tr("Light") }, Some(st.pal.dark), {
-            let dark = st.pal.dark;
+        (g::BRUSH, if st.theme_dark { tr("Dark") } else { tr("Light") }, Some(st.theme_dark), {
+            let dark = st.theme_dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
         }),
         (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),

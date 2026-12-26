@@ -9,13 +9,20 @@ use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
-pub const MARGIN: f32 = 8.0;
-/// The strip kept free for the bar.
-pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+pub const MARGIN: f32 = 4.0;
+
+pub fn margin(st: &State) -> f32 {
+    st.cfg.bar.margin
+}
+/// The strip kept free for the bar so maximised windows end cleanly just above the bubbles.
+pub fn strip(st: &State) -> f32 {
+    bar::H + margin(st) * 2.0
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    let m = margin(st);
     let order = &st.cfg.bar.order;
     let split_pill = st.cfg.bar.top_pill && st.cfg.bar.edge == Edge::Bottom && order.contains(&Island::Pill);
     let row_order: Vec<Island> = order.iter().copied().filter(|i| !(split_pill && *i == Island::Pill)).collect();
@@ -27,7 +34,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT, ctx.w - m * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -50,63 +57,72 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, m);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match row_grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
-        // Panels grow away from the edge.
-        (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
+        // Every bubble rests flush at `m` from the edge and panels grow away from the edge.
+        (p.kind, rect(p.x, if bottom { ctx.h - m - h } else { m }, p.w, h))
     };
     let mut out: Vec<(Island, Rect)> = placed.into_iter().map(place).collect();
     if split_pill {
         let (w, h) = match grown {
-            Some((Island::Pill, (gw, gh))) => (gw.min((ctx.w - 2.0 * MARGIN).max(1.0)), gh.min((ctx.h - 2.0 * MARGIN).max(1.0))),
-            _ => (bar::size(st, sh, *ctx, Island::Pill).0.min((ctx.w - 2.0 * MARGIN).max(1.0)), bar::pill_height(st)),
+            Some((Island::Pill, (gw, gh))) => (gw.min((ctx.w - 2.0 * m).max(1.0)), gh.min((ctx.h - 2.0 * m).max(1.0))),
+            _ => (bar::size(st, sh, *ctx, Island::Pill).0.min((ctx.w - 2.0 * m).max(1.0)), bar::pill_height(st)),
         };
-        let x = ((ctx.w - w) / 2.0).round().clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-        out.push((Island::Pill, rect(x, MARGIN, w, h)));
+        let x = ((ctx.w - w) / 2.0).round().clamp(m, (ctx.w - w - m).max(m));
+        out.push((Island::Pill, rect(x, m, w, h)));
     }
     out
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
-    let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
-    let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
-    let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
+    let m = margin(st);
+    let gap = if st.cfg.bar.magnify { 10.0 } else { 6.0 };
     let from_top = st.cfg.bar.edge == Edge::Top || (st.cfg.bar.top_pill && from.cy() < ctx.h / 2.0);
+    let bar_h = if from_top && st.cfg.bar.top_pill {
+        bar::pill_height(st)
+    } else if st.cfg.bar.top_pill {
+        bar::H
+    } else {
+        bar::H.max(bar::pill_height(st))
+    };
+    let inset = m + bar_h + gap;
+    let w = size.0.min((ctx.w - 2.0 * m).max(1.0));
+    let h = size.1.min((ctx.h - inset - m).max(1.0));
+    let x = (from.cx() - w / 2.0).clamp(m, (ctx.w - w - m).max(m));
     let y = if from_top { inset } else { ctx.h - inset - h };
     rect(x, y, w, h)
 }
 
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
-    let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
+    let m = margin(st);
+    let x = (from.cx() - s.0 / 2.0).clamp(m, (ctx.w - s.0 - m).max(m));
+    let bottom = ctx.h - m - bar::H;
     let from_top = st.cfg.bar.edge == Edge::Top || (st.cfg.bar.top_pill && from.cy() < ctx.h / 2.0);
-    let y = if from_top { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap } else { from.y.min(bottom + 3.0) - gap - s.1 };
-    rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+    let y = if from_top { from.bottom().max(m + bar::pill_height(st)) + gap } else { from.y.min(bottom) - gap - s.1 };
+    rect(x, y.clamp(m, (ctx.h - s.1 - m).max(m)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    if st.cfg.bar.top_pill && st.cfg.bar.edge == Edge::Bottom && y < STRIP {
-        return above(st, ctx, rect(x, 0.0, 0.0, STRIP), s, 4.0);
+    let m = margin(st);
+    let band = strip(st);
+    if st.cfg.bar.top_pill && st.cfg.bar.edge == Edge::Bottom && y < band {
+        return above(st, ctx, rect(x, 0.0, 0.0, m + bar::pill_height(st)), s, 4.0);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    if if bottom { y > ctx.h - band } else { y < band } {
+        return above(st, ctx, rect(x, if bottom { ctx.h - m - bar::H } else { m + bar::H }, 0.0, 0.0), s, 4.0);
     }
-    let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
-    rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+    let top = if y + s.1 > ctx.h - m { y - s.1 } else { y };
+    rect(x.clamp(m, (ctx.w - s.0 - m).max(m)), top.clamp(m, (ctx.h - s.1 - m).max(m)), s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
@@ -182,8 +198,8 @@ mod tests {
                         assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{r:?} on {w}x{h}");
                         for (_, island) in &row {
                             match edge {
-                                Edge::Bottom => assert!(r.bottom() + 10.0 <= island.y),
-                                Edge::Top => assert!(r.y >= island.bottom() + 10.0),
+                                Edge::Bottom => assert!(r.bottom() + 6.0 <= island.y),
+                                Edge::Top => assert!(r.y >= island.bottom() + 6.0),
                             }
                         }
                     }
@@ -200,7 +216,7 @@ mod tests {
             let r = popover(&st, ctx, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
-            assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+            assert_eq!(r.bottom(), ctx.h - margin(&st) - bar::H - 6.0);
         }
     }
     #[test]
@@ -234,16 +250,24 @@ mod tests {
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.edge = Edge::Bottom;
         st.cfg.bar.top_pill = true;
+        let m = margin(&st);
         let resting = islands(&st, &sh, &mut ctx, None);
         let pill = resting.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
         let apps = resting.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
-        assert_eq!(pill.y, MARGIN);
+        assert_eq!(pill.y, m);
         assert!(((pill.x + pill.w / 2.0) - ctx.w / 2.0).abs() <= 1.0);
-        assert!(apps.bottom() > ctx.h - 20.0);
+        assert_eq!(apps.bottom(), ctx.h - m);
         // Opening a panel from the Dynamic Island grows downward from the top edge.
         let grown = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 620.0))));
         let open_pill = grown.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
-        assert_eq!(open_pill.y, MARGIN);
+        assert_eq!(open_pill.y, m);
         assert_eq!((open_pill.w, open_pill.h), (456.0, 620.0));
+        // Switching `top_pill` off moves the compact Dynamic Island to the bottom at the exact same height as other bubbles.
+        st.cfg.bar.top_pill = false;
+        let docked = islands(&st, &sh, &mut ctx, None);
+        let pill_b = docked.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+        let apps_b = docked.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+        assert_eq!(pill_b.h, apps_b.h);
+        assert_eq!(pill_b.bottom(), ctx.h - m);
     }
 }

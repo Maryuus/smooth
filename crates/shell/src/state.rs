@@ -123,6 +123,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Margin,
     IconSize,
 }
 
@@ -335,6 +336,8 @@ pub enum Pill {
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
+    /// True when the user's configured theme resolves to dark (ignoring live background contrast adaptation).
+    pub theme_dark: bool,
     pub pal: Palette,
     /// Optional adapted palette for resting bottom bar islands when clear glass sits over contrasting backgrounds.
     pub bar_pal: Option<Palette>,
@@ -440,6 +443,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            theme_dark: true,
             pal: Palette::new(true, accent, cfg.look.tint),
             bar_pal: None,
             pill_pal: None,
@@ -601,7 +605,7 @@ impl State {
     }
     pub fn palette_for(&self, w: &What) -> Palette {
         match w {
-            What::Island(smooth_core::config::Island::Pill) => self.pill_pal.unwrap_or(self.pal),
+            What::Island(smooth_core::config::Island::Pill) if self.cfg.bar.top_pill => self.pill_pal.unwrap_or(self.pal),
             What::Island(_) => self.bar_pal.unwrap_or(self.pal),
             _ => self.panel_pal.unwrap_or(self.pal),
         }
@@ -627,8 +631,6 @@ impl State {
             Pill::Next(i)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if !self.cfg.bar.top_pill && self.track.is_some() {
-            Pill::Media
         } else {
             Pill::Idle
         }

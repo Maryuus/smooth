@@ -74,7 +74,7 @@ pub fn pill_height(st: &State) -> f32 {
     } else {
         match st.pill() {
             Pill::Toast => 62.0,
-            _ => PILL_H,
+            _ => H,
         }
     }
 }
@@ -319,10 +319,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                if !st.cfg.bar.top_pill {
-                    f.gap(7.0);
-                    f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
-                }
             });
             f.gap(6.0);
             return;
@@ -556,41 +552,37 @@ pub fn music_color(st: &State) -> Color {
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    let ph = pill_height(st);
+    let sh = (ph - SHOT_GAP * 2.0).min(SHOT_H).max(20.0);
+    let w = (sh * p.w as f32 / p.h.max(1) as f32).clamp(sh, 64.0).round();
+    Some(rect(SHOT_GAP, (ph - sh) / 2.0, w, sh))
 }
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            if st.cfg.bar.top_pill {
-                // Compact Dynamic Island at rest: crisp clock + live privacy/unread/paused-media dots.
-                f.gap(13.0);
-                if !st.in_use.camera.is_empty() {
-                    f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.good));
-                    f.gap(5.0);
-                }
-                if !st.in_use.microphone.is_empty() {
-                    f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.warn));
-                    f.gap(5.0);
-                }
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.0, 600, c.text);
-                if !st.notes.is_empty() {
-                    f.gap(6.0);
-                    f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 2.8, c.accent));
-                } else if st.track.is_some() {
-                    f.gap(6.0);
-                    f.icon(g::PLAY, 10.5, c.dim);
-                }
-                f.gap(13.0);
-            } else {
-                f.gap(18.0);
-                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-                f.gap(9.0);
-                f.text(&greeting(st), 13.5, 600, c.text);
-                f.gap(20.0);
+            // Compact Dynamic Island at rest (top or bottom): crisp clock + privacy/unread/paused-media dots.
+            let pad = if st.cfg.bar.top_pill { 13.0 } else { 14.0 };
+            let text_sz = if st.cfg.bar.top_pill { 13.0 } else { 13.5 };
+            f.gap(pad);
+            if !st.in_use.camera.is_empty() {
+                f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.good));
+                f.gap(5.0);
             }
+            if !st.in_use.microphone.is_empty() {
+                f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.warn));
+                f.gap(5.0);
+            }
+            f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), text_sz, 600, c.text);
+            if !st.notes.is_empty() {
+                f.gap(6.0);
+                f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 2.8, c.accent));
+            } else if st.track.is_some() {
+                f.gap(6.0);
+                f.icon(g::PLAY, 10.5, c.dim);
+            }
+            f.gap(pad);
         }
         Pill::Agents => {
             let list = st.busy_agents();
@@ -613,27 +605,28 @@ fn pill(f: &mut Flow, st: &State) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                ui.text(&title, rect(r.x, r.cy() - 16.5, r.w, 17.0), 13.0, 600, c.text);
+                ui.text(doing(a.phase), rect(r.x, r.cy() + 0.5, r.w, 15.0), 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
+            let art = if f.h <= H { 28.0 } else { 30.0 };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+            f.add(art, |ui, r| {
+                let r = r.center(art, art);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, 8.5, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
-            f.gap(10.0);
+            f.gap(9.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = w.clamp(60.0, 200.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, r.cy() - 16.5, r.w, 17.0), Some(rect(r.x, r.cy() + 0.5, r.w, 15.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -644,21 +637,17 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(10.0);
-            if st.cfg.bar.top_pill {
-                f.add(26.0, |ui, r| {
-                    let gl = if t.playing { g::PAUSE } else { g::PLAY };
-                    ui.icon_button(r.center(26.0, 26.0), gl, if t.playing { tr("Pause") } else { tr("Play") }, Act::Media(smooth_platform::media::Cmd::Toggle));
-                });
-                f.add(26.0, |ui, r| {
-                    ui.icon_button(r.center(26.0, 26.0), g::NEXT, tr("Next"), Act::Media(smooth_platform::media::Cmd::Next));
-                });
-                f.gap(6.0);
-            } else {
-                f.gap(4.0);
-            }
+            f.gap(8.0);
+            f.add(26.0, |ui, r| {
+                let gl = if t.playing { g::PAUSE } else { g::PLAY };
+                ui.icon_button(r.center(26.0, 26.0), gl, if t.playing { tr("Pause") } else { tr("Play") }, Act::Media(smooth_platform::media::Cmd::Toggle));
+            });
+            f.add(26.0, |ui, r| {
+                ui.icon_button(r.center(26.0, 26.0), g::NEXT, tr("Next"), Act::Media(smooth_platform::media::Cmd::Next));
+            });
+            f.gap(6.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(14.0);
+            f.gap(12.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -731,8 +720,8 @@ fn pill(f: &mut Flow, st: &State) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(title, rect(r.x, r.cy() - 16.5, r.w, 17.0), 13.0, 600, c.text);
+                ui.text(sub, rect(r.x, r.cy() + 0.5, r.w, 15.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }
