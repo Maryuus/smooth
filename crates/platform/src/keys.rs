@@ -33,6 +33,10 @@ pub enum Key {
     Run,
     /// Win+Arrow window snapping when `explorer.exe` is not running.
     Snap(crate::winrust::Snap),
+    /// PrintScreen / Win+Shift+S screenshot trigger when `explorer.exe` is not running.
+    Snip,
+    /// Caps Lock state toggled (`true` = Caps Lock now on).
+    CapsLock(bool),
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -192,6 +196,9 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
+        if v == VK_SNAPSHOT && !self.win && !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] && crate::winrust::enabled() {
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Snip) };
+        }
         if self.win {
             if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
                 let k = match vk {
@@ -200,7 +207,8 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
-                    // Win+Shift+S is a screenshot and stays with Windows.
+                    // Win+Shift+S is handled by explorer.exe normally; dispatch it ourselves in WinRust mode.
+                    0x53 if self.shift && crate::winrust::enabled() => Some(Key::Snip),
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     0x52 if !self.shift && crate::winrust::enabled() => Some(Key::Run),
                     0x25 if !self.shift && crate::winrust::enabled() => Some(Key::Snap(crate::winrust::Snap::Left)),
@@ -261,6 +269,13 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let v = VIRTUAL_KEY(k.vkCode as u16);
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
+                    }
+                    if down && v == VK_CAPITAL && !m.down[VK_CAPITAL.0 as usize] {
+                        // Before Windows processes this key-down, low bit of GetKeyState is the previous toggle state.
+                        let next_on = (GetKeyState(VK_CAPITAL.0 as i32) & 1) == 0;
+                        if let Some(p) = post.as_ref() {
+                            p(Key::CapsLock(next_on));
+                        }
                     }
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {

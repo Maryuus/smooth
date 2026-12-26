@@ -318,12 +318,32 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// A brief hardware or system status change shown in the pill (brightness, airplane mode, charger, etc.).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusFlash {
+    pub icon: char,
+    pub label: String,
+    pub tone: StatusTone,
+    /// Optional 0..=1 level bar (e.g. display brightness).
+    pub bar: Option<f32>,
+    pub until: Instant,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusTone {
+    Neutral,
+    Accent,
+    Good,
+    Warn,
+    Bad,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Status,
     Toast,
     Shot,
     Code,
@@ -398,6 +418,7 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub status_flash: Option<StatusFlash>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -491,6 +512,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            status_flash: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -616,6 +638,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.status_flash.as_ref().is_some_and(|s| s.until > now) {
+            Pill::Status
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

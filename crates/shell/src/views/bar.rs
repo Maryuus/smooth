@@ -65,7 +65,7 @@ pub fn pill_height(st: &State) -> f32 {
     if st.cfg.bar.top_pill {
         match st.pill() {
             Pill::Idle => DI_IDLE_H,
-            Pill::Volume => 38.0,
+            Pill::Volume | Pill::Status => 38.0,
             Pill::Next(_) => 40.0,
             Pill::Timer => 42.0,
             Pill::Toast => 62.0,
@@ -748,6 +748,37 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
+        }
+        Pill::Status => {
+            let Some(s) = &st.status_flash else { return };
+            let col = match s.tone {
+                StatusTone::Neutral => c.text,
+                StatusTone::Accent => c.accent,
+                StatusTone::Good => c.good,
+                StatusTone::Warn => c.warn,
+                StatusTone::Bad => c.bad,
+            };
+            if let Some(v) = s.bar {
+                let v = v.clamp(0.0, 1.0);
+                f.gap(16.0);
+                f.icon(s.icon, 16.0, col);
+                f.gap(12.0);
+                f.add(130.0, |ui, r| {
+                    let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                    ui.p.fill(b, 3.0, c.track);
+                    ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, col);
+                });
+                f.gap(12.0);
+                f.sized(&percent(v), "100%", 13.0, 600, c.text);
+                f.gap(16.0);
+            } else {
+                f.gap(15.0);
+                f.icon(s.icon, 15.0, col);
+                f.gap(9.0);
+                let w = f.sh.measure(&s.label, 13.0, 600, None).0.min(220.0).ceil() + 2.0;
+                f.add(w, |ui, r| ui.text(&s.label, r, 13.0, 600, c.text));
+                f.gap(16.0);
+            }
         }
         Pill::Next(i) => {
             let e = &st.events[i];

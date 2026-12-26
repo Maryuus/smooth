@@ -642,6 +642,7 @@ impl App {
         self.volume_shown();
     }
     fn volume_shown(&mut self) {
+        self.st.status_flash = None;
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
@@ -1033,6 +1034,20 @@ impl App {
             }
             Key::Run => util::thread("run", smooth_platform::winrust::open_run),
             Key::Snap(dir) => smooth_platform::winrust::snap_foreground(dir),
+            Key::Snip => {
+                self.close(false);
+                util::open("ms-screenclip:");
+            }
+            Key::CapsLock(on) => {
+                use crate::ui::g;
+                self.flash_status(
+                    g::CAPS,
+                    if on { tr("Caps Lock on") } else { tr("Caps Lock off") },
+                    if on { StatusTone::Accent } else { StatusTone::Neutral },
+                    None,
+                    1500,
+                );
+            }
         }
     }
     fn choose(&mut self, by: isize) {

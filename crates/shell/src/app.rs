@@ -219,6 +219,11 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Tracks initial hardware states so startup does not flash status pills.
+    last_brightness: Option<u8>,
+    net_ready: bool,
+    sound_ready: bool,
+    in_use_ready: bool,
     quit: bool,
 }
 
@@ -245,6 +250,7 @@ impl App {
         }
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
+        st.mode = power::mode();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
@@ -311,6 +317,10 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            last_brightness: None,
+            net_ready: false,
+            sound_ready: false,
+            in_use_ready: false,
             quit: false,
         };
         a.tidy();
@@ -500,7 +510,13 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [
+            self.st.volume_until,
+            self.st.status_flash.as_ref().map(|s| s.until),
+            self.st.toast.as_ref().map(|t| t.until),
+            self.st.code.as_ref().map(|c| c.until),
+            self.st.shot.map(|s| s.until),
+        ];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -544,6 +560,9 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                if self.st.status_flash.as_ref().is_some_and(|s| s.until <= now) {
+                    self.st.status_flash = None;
+                }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
                 }
@@ -724,6 +743,7 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                let _ = self.to.net.send(net::Cmd::Refresh);
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -748,6 +768,16 @@ impl App {
                 self.dirty |= topic::CLOCK;
                 if !on {
                     self.later(Tick::Trim, 1500);
+                }
+            }
+            Ev::Brightness(pct) => {
+                let prev = self.last_brightness.replace(pct);
+                let level = pct as f32 / 100.0;
+                if let Some(s) = self.st.screens.first_mut() {
+                    s.level = level;
+                }
+                if prev.is_some_and(|old| old != pct) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                    self.flash_status(crate::ui::g::SUN, "", StatusTone::Accent, Some(level), 1500);
                 }
             }
             Ev::Power => self.power(),
@@ -907,14 +937,60 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    let prev_dev = st.sound.device.clone();
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if self.sound_ready && !prev_dev.is_empty() && !self.st.sound.device.is_empty() && prev_dev != self.st.sound.device {
+                        if let Some(d) = self.st.sound.devices.iter().find(|d| d.id == self.st.sound.device).cloned() {
+                            let icon = if d.headphones { crate::ui::g::HEADPHONES } else { crate::ui::g::SPEAKER };
+                            self.flash_status(icon, d.name, StatusTone::Accent, None, 2000);
+                        }
+                    }
+                    self.sound_ready = true;
                 }
             }
             Msg::Net(n) => {
                 if st.net != n {
-                    st.net = n;
+                    let old = std::mem::replace(&mut st.net, n);
                     self.dirty |= topic::NET;
+                    if self.net_ready {
+                        use crate::ui::g;
+                        let cur = &self.st.net;
+                        if old.airplane != cur.airplane {
+                            self.flash_status(
+                                g::AIRPLANE,
+                                if cur.airplane { tr("Airplane mode") } else { tr("Airplane mode off") },
+                                if cur.airplane { StatusTone::Warn } else { StatusTone::Good },
+                                None,
+                                2000,
+                            );
+                        } else if old.wifi != cur.wifi {
+                            if let Some(on) = cur.wifi {
+                                self.flash_status(
+                                    if on { g::WIFI[4] } else { g::OFFLINE },
+                                    if on { tr("Wi-Fi on") } else { tr("Wi-Fi off") },
+                                    if on { StatusTone::Good } else { StatusTone::Neutral },
+                                    None,
+                                    1800,
+                                );
+                            }
+                        } else if old.bluetooth != cur.bluetooth {
+                            if let Some(on) = cur.bluetooth {
+                                self.flash_status(
+                                    g::BLUETOOTH,
+                                    if on { tr("Bluetooth on") } else { tr("Bluetooth off") },
+                                    if on { StatusTone::Accent } else { StatusTone::Neutral },
+                                    None,
+                                    1800,
+                                );
+                            }
+                        } else if !old.online && cur.online && !cur.name.is_empty() {
+                            let name = cur.name.clone();
+                            let icon = crate::views::bar::net_glyph(&self.st);
+                            self.flash_status(icon, name, StatusTone::Good, None, 1800);
+                        }
+                    }
+                    self.net_ready = true;
                 }
             }
             Msg::Screens(v) => {
@@ -924,8 +1000,19 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
-                st.in_use = v;
+                let old = std::mem::replace(&mut st.in_use, v);
                 self.dirty |= topic::PRIVACY;
+                if self.in_use_ready {
+                    use crate::ui::g;
+                    if let Some(app) = self.st.in_use.camera.iter().find(|a| !old.camera.contains(a)).cloned() {
+                        let name = format!("{} · {}", self.st.app_name(&app), tr("Camera"));
+                        self.flash_status(g::CAMERA, name, StatusTone::Good, None, 2000);
+                    } else if let Some(app) = self.st.in_use.microphone.iter().find(|a| !old.microphone.contains(a)).cloned() {
+                        let name = format!("{} · {}", self.st.app_name(&app), tr("Mic"));
+                        self.flash_status(g::MIC, name, StatusTone::Warn, None, 2000);
+                    }
+                }
+                self.in_use_ready = true;
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1540,7 +1627,21 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now)
+            || st.status_flash.as_ref().is_some_and(|s| s.until > now)
+            || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+    }
+    /// Show a brief hardware or system state transition in the Dynamic Island.
+    pub fn flash_status(&mut self, icon: char, label: impl Into<String>, tone: StatusTone, bar: Option<f32>, ms: u64) {
+        self.st.volume_until = None;
+        self.st.status_flash = Some(StatusFlash {
+            icon,
+            label: label.into(),
+            tone,
+            bar,
+            until: Instant::now() + Duration::from_millis(ms),
+        });
+        self.dirty |= topic::PILL;
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1568,10 +1669,45 @@ impl App {
     }
 
     fn power(&mut self) {
+        let old = self.st.battery;
         let b = power::battery();
-        if b != self.st.battery {
+        if b != old {
             self.st.battery = b;
             self.dirty |= topic::POWER;
+            if let (Some(prev), Some(cur)) = (old, b) {
+                use crate::ui::g;
+                if prev.plugged != cur.plugged {
+                    if cur.plugged {
+                        self.flash_status(g::BOLT, format!("{} · {}%", tr("Charging"), cur.percent), StatusTone::Good, None, 2000);
+                    } else {
+                        let tone = if cur.percent <= 20 { StatusTone::Warn } else { StatusTone::Neutral };
+                        self.flash_status(crate::views::bar::battery_glyph(&cur), format!("{} · {}%", tr("On battery"), cur.percent), tone, None, 2000);
+                    }
+                } else if prev.saver != cur.saver {
+                    self.flash_status(
+                        g::LEAF,
+                        if cur.saver { tr("Battery saver on") } else { tr("Battery saver off") },
+                        if cur.saver { StatusTone::Good } else { StatusTone::Neutral },
+                        None,
+                        1800,
+                    );
+                }
+            }
+        }
+        let old_mode = self.st.mode;
+        let mode = power::mode();
+        if mode != old_mode {
+            self.st.mode = mode;
+            self.dirty |= topic::POWER;
+            if let (Some(_), Some(m)) = (old_mode, mode) {
+                use crate::ui::g;
+                let (icon, label, tone) = match m {
+                    power::Mode::Efficiency => (g::LEAF, tr("Efficiency"), StatusTone::Good),
+                    power::Mode::Balanced => (g::BOLT, tr("Balanced"), StatusTone::Accent),
+                    power::Mode::Performance => (g::SPEED, tr("Performance"), StatusTone::Warn),
+                };
+                self.flash_status(icon, label, tone, None, 1800);
+            }
         }
     }
     /// Give the time since the last look to the app that was in front, unless nobody was there.
@@ -2117,6 +2253,15 @@ impl App {
         } else if was.bar.margin != now.bar.margin {
             self.reserve();
             self.dirty |= topic::VIEW;
+        }
+        if was.alerts.do_not_disturb != now.alerts.do_not_disturb {
+            self.flash_status(
+                crate::ui::g::BELL,
+                if now.alerts.do_not_disturb { tr("Quiet on") } else { tr("Quiet off") },
+                if now.alerts.do_not_disturb { StatusTone::Accent } else { StatusTone::Neutral },
+                None,
+                1600,
+            );
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

@@ -39,27 +39,17 @@ pub enum Backdrop {
 
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    pub scale: f32,
+    pub shadow_strength: f32,
     /// Shared HostBackdrop + saturation brush cached for [light, dark] on one screen.
     live: RefCell<[Option<CompositionBrush>; 2]>,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        // Keep 2 * (reach + corner) <= 30 + 2 * reach so NineGrid never collapses on the 30 px Dynamic Island.
-        let (reach, corner) = ((12.0 * scale).round(), (14.0 * scale).round());
-        let inset = reach + corner;
-        let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(inset)?;
-        nine.SetIsCenterHollow(true)?;
-        nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, live: RefCell::new([None, None]) })
+    pub fn new(_gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+        let reach = (16.5 * scale).ceil();
+        Ok(GlassStyle { backdrop, shadow_reach: reach, scale, shadow_strength: strength, live: RefCell::new([None, None]) })
     }
     fn live_brush(&self, c: &Compositor, dark: bool) -> Option<CompositionBrush> {
         let slot = dark as usize;
@@ -78,28 +68,18 @@ impl GlassStyle {
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
-    let half = n as f32 / 2.0;
-    let edge = half - reach;
-    let mut out = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        // Subtle top-lit elevation: feather-light above, slightly fuller below, zero interior bleed.
-        let vertical = 0.40 + 0.60 * (y as f32 / n.max(1) as f32);
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            let outside = ((d + 0.3) / 2.2).clamp(0.0, 1.0);
-            let ramp = outside * outside * (3.0 - 2.0 * outside);
-            let t = (d.max(0.0) / reach).clamp(0.0, 1.0);
-            let soft = (1.0 - t).powi(3) * 0.22;
-            let tight = (1.0 - (d.max(0.0) / (reach * 0.32)).clamp(0.0, 1.0)).powi(2) * 0.09;
-            let a = (ramp * (soft + tight) * vertical * strength).clamp(0.0, 1.0);
-            out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
-        }
-    }
-    out
-}
+/// Concentric outer shadow bands: (inner_dip, outer_dip, downward_shift_dip, opacity_weight).
+/// Every band satisfies `inner_dip - downward_shift_dip >= 0.5`, so ZERO shadow pixels ever
+/// enter the clear glass interior, while every ring tracks the live animated corner radius `g.r`.
+const SHADOW_RINGS: [(f32, f32, f32, f32); 7] = [
+    (0.5, 1.8, 0.0, 0.11),
+    (1.8, 3.2, 0.4, 0.080),
+    (3.2, 4.8, 0.8, 0.055),
+    (4.8, 6.6, 1.3, 0.036),
+    (6.6, 8.6, 1.8, 0.021),
+    (8.6, 10.8, 2.3, 0.011),
+    (10.8, 13.2, 2.8, 0.005),
+];
 
 /// Where a piece of glass is, in physical pixels of its overlay. `ax`/`ay` say which point of it
 /// stays put while it grows: `(0.5, 1.0)` is the middle of the bottom edge.
@@ -115,7 +95,7 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
-    shadow: SpriteVisual,
+    shadow: ShapeVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -157,7 +137,7 @@ impl Glass {
         geo.StartAnimation(h!("CornerRadius"), &radius)?;
 
         let root = c.CreateContainerVisual()?;
-        let shadow = c.CreateSpriteVisual()?;
+        let shadow = c.CreateShapeVisual()?;
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
@@ -291,11 +271,27 @@ impl Glass {
         }
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        // Zero vertical offset so the hollow shadow NEVER bleeds inside the clear glass.
-        self.shadow.SetBrush(&s.shadow)?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r}, 0)")))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        // Exact-geometry concentric outer shadow rings: follows every pill and panel corner radius
+        // live in the compositor with zero square overflow, zero interior bleed, and zero bitmap RAM.
+        let pad = s.shadow_reach;
+        let shapes = self.shadow.Shapes()?;
+        shapes.Clear()?;
+        for (r0, r1, dy, weight) in SHADOW_RINGS {
+            let d = ((r0 + r1) * 0.5) * s.scale;
+            let th = (r1 - r0) * s.scale;
+            let dy = dy * s.scale;
+            let ring = c.CreateRoundedRectangleGeometry()?;
+            ring.SetOffset(Vector2 { X: pad - d, Y: pad - d + dy })?;
+            ring.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(Max(g.w, 0) + {}, Max(g.h, 0) + {})", d * 2.0, d * 2.0)))?)?;
+            ring.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2(Min(g.r, Min(Max(g.w, 0), Max(g.h, 0)) / 2) + {d}, Min(g.r, Min(Max(g.w, 0), Max(g.h, 0)) / 2) + {d})")))?)?;
+            let shape = c.CreateSpriteShapeWithGeometry(&ring)?;
+            shape.SetStrokeThickness(th)?;
+            let a = (weight * s.shadow_strength).clamp(0.0, 1.0);
+            shape.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(a)))?)?;
+            shapes.Append(&shape)?;
+        }
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {pad}, g.py - g.h * g.ay - {pad}, 0)")))?)?;
+        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(Max(g.w, 0) + {}, Max(g.h, 0) + {})", pad * 2.0, pad * 2.0)))?)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

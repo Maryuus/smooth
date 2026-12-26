@@ -42,6 +42,8 @@ pub enum Ev {
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
     Visible(bool),
+    /// Display brightness changed (0–100) via hardware keys or Windows.
+    Brightness(u8),
     Power,
     Explorer,
     /// The session ends; keep what must be kept.
@@ -181,9 +183,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
+                    use windows::Win32::System::SystemServices::*;
                     let s = &*(l.0 as *const POWERBROADCAST_SETTING);
-                    if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
+                    if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
                         push(Ev::Visible(s.Data[0] != 0));
+                    } else if s.PowerSetting == GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS {
+                        let pct = if s.DataLength >= 4 {
+                            u32::from_le_bytes([s.Data[0], *s.Data.as_ptr().add(1), *s.Data.as_ptr().add(2), *s.Data.as_ptr().add(3)])
+                        } else {
+                            s.Data[0] as u32
+                        };
+                        push(Ev::Brightness(pct.min(100) as u8));
+                    } else {
+                        push(Ev::Power);
                     }
                 }
                 _ => push(Ev::Power),
@@ -242,7 +254,18 @@ pub fn host() -> Result<isize> {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
-        let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        {
+            use windows::Win32::System::SystemServices::*;
+            for g in [
+                &GUID_CONSOLE_DISPLAY_STATE,
+                &GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS,
+                &GUID_ACDC_POWER_SOURCE,
+                &GUID_POWER_SAVING_STATUS,
+                &GUID_POWERSCHEME_PERSONALITY,
+            ] {
+                let _ = RegisterPowerSettingNotification(h.into(), g, DEVICE_NOTIFY_WINDOW_HANDLE);
+            }
+        }
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);

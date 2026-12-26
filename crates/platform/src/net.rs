@@ -9,6 +9,7 @@ use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::System::Registry::*;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -38,6 +39,8 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// True when Windows Airplane Mode is enabled.
+    pub airplane: bool,
     pub networks: Vec<Wifi>,
     /// Windows wants the location permission before it lists networks.
     pub blocked: bool,
@@ -65,6 +68,24 @@ fn power(kind: RadioKind, on: bool) {
     let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
     if let Some(r) = radio(kind) {
         let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
+    }
+}
+
+fn airplane_mode() -> bool {
+    let mut val = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState"),
+            None,
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut val as *mut _ as _),
+            Some(&mut size),
+        )
+        .is_ok()
+            && val != 0
     }
 }
 
@@ -298,7 +319,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
             status(&mut net);
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
-            (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
+            (net.wifi, net.bluetooth, net.airplane) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth), airplane_mode());
             if scan {
                 if let Some(w) = Wlan::open() {
                     unsafe { WlanScan(w.handle, &w.interface, None, None, None) };
