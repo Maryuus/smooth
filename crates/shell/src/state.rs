@@ -72,6 +72,10 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// A running process group shown in the Memory or CPU widget (exe path, PIDs).
     Process(String, Vec<u32>),
+    /// Right-click menu for a Wi-Fi network (ssid, profile, connected, known, secure).
+    Wifi(String, String, bool, bool, bool),
+    /// Right-click menu for a paired Bluetooth device (id, mac, name, connected).
+    Bluetooth(String, String, String, bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +206,9 @@ pub enum Act {
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
+    ForgetWifi(String),
+    BluetoothToggle(String, String, String, bool),
+    BluetoothRemove(String),
     Output(String),
     Mixer,
     Mute,

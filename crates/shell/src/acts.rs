@@ -304,6 +304,21 @@ impl App {
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
+            Act::ForgetWifi(profile) => {
+                let _ = self.to.net.send(net::Cmd::Forget(profile));
+            }
+            Act::BluetoothToggle(id, mac, name, connect) => {
+                self.st.net.bt_busy = Some((id.clone(), connect));
+                self.st.net.bt_note = None;
+                let _ = self.to.net.send(net::Cmd::BluetoothToggle { id, mac, name, connect });
+                self.dirty |= topic::NET;
+            }
+            Act::BluetoothRemove(id) => {
+                self.st.net.bt_busy = Some((id.clone(), false));
+                self.st.net.bt_note = None;
+                let _ = self.to.net.send(net::Cmd::BluetoothRemove(id));
+                self.dirty |= topic::NET;
+            }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));

@@ -1879,6 +1879,7 @@ impl App {
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
+                        self.st.net.bt_note = None;
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {

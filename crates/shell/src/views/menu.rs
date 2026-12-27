@@ -141,6 +141,32 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Wifi(ssid, profile, connected, known, secure) => {
+            let mut rows = vec![Some(Item { glyph: QUESTION, label: ssid.clone(), act: Act::None, bad: false }), None];
+            if *connected {
+                rows.push(i(g::OFFLINE, tr("Disconnect"), Act::Disconnect));
+            } else {
+                rows.push(i(g::WIFI[4], tr("Connect"), Act::Connect(ssid.clone(), *secure && !*known)));
+            }
+            if *known {
+                let prof = if profile.is_empty() { ssid.clone() } else { profile.clone() };
+                rows.push(None);
+                rows.push(bad(g::DELETE, tr("Forget"), Act::ForgetWifi(prof)));
+            }
+            rows
+        }
+        Menu::Bluetooth(id, mac, name, connected) => {
+            let mut rows = vec![Some(Item { glyph: QUESTION, label: name.clone(), act: Act::None, bad: false }), None];
+            rows.push(i(
+                g::BLUETOOTH,
+                if *connected { tr("Disconnect") } else { tr("Connect") },
+                Act::BluetoothToggle(id.clone(), mac.clone(), name.clone(), !*connected),
+            ));
+            rows.push(i(g::SETTINGS, tr("Devices"), Act::Url("ms-settings:bluetooth".into())));
+            rows.push(None);
+            rows.push(bad(g::DELETE, tr("Remove device"), Act::BluetoothRemove(id.clone())));
+            rows
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

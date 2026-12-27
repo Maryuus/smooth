@@ -175,6 +175,41 @@ fn program_data_winrust(file: &str) -> PathBuf {
     base.join("WinRust").join(file)
 }
 
+/// Only `ms-settings:` URIs that `rust-settings.exe` actually implements; everything else
+/// (such as `ms-settings:privacy-location` or `ms-settings:regionlanguage`) goes to Windows Settings.
+fn rust_settings_supports(uri: &str) -> bool {
+    matches!(
+        uri.trim().to_ascii_lowercase().as_str(),
+        "ms-settings:"
+            | "ms-settings:display"
+            | "ms-settings:nightlight"
+            | "ms-settings:sound"
+            | "ms-settings:personalization"
+            | "ms-settings:personalization-background"
+            | "ms-settings:colors"
+            | "ms-settings:personalization-colors"
+            | "ms-settings:themes"
+            | "ms-settings:lockscreen"
+            | "ms-settings:powersleep"
+            | "ms-settings:storagesense"
+            | "ms-settings:batterysaver"
+            | "ms-settings:network"
+            | "ms-settings:network-status"
+            | "ms-settings:network-wifi"
+            | "ms-settings:network-wifisettings"
+            | "ms-settings:network-vpn"
+            | "ms-settings:network-proxy"
+            | "ms-settings:network-mobilehotspot"
+            | "ms-settings:bluetooth"
+            | "ms-settings:network-airplanemode"
+            | "ms-settings:appsfeatures"
+            | "ms-settings:windowsupdate"
+            | "ms-settings:about"
+            | "ms-settings:shortcuts"
+            | "ms-settings:keyboardshortcuts"
+    )
+}
+
 /// If `target` would wake `explorer.exe` or UWP `SystemSettings.exe`, redirect it to the WinRust binary.
 pub fn redirect_open(target: &str) -> Option<(String, String)> {
     if !enabled() {
@@ -186,7 +221,7 @@ pub fn redirect_open(target: &str) -> Option<(String, String)> {
             return Some((exe.to_string_lossy().into_owned(), String::new()));
         }
     }
-    if REDIRECT_SETTINGS.load(Relaxed) && t.len() >= 12 && t[..12].eq_ignore_ascii_case("ms-settings:") {
+    if REDIRECT_SETTINGS.load(Relaxed) && rust_settings_supports(t) {
         if let Some(exe) = rust_settings_exe() {
             return Some((exe.to_string_lossy().into_owned(), t.to_string()));
         }

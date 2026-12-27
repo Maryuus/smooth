@@ -32,6 +32,7 @@ irm https://raw.githubusercontent.com/Maryuus/smooth/winrust-custom/winrust/rest
 - **Raccourcis rétablis sans `explorer.exe`** : capture d’écran (`Fn+F6` / `Win+Shift+S` / `Impr. écran` → `ms-screenclip:`) et changement de langue clavier (`Win+Espace` + sélecteur dans Quick Settings).
 - **Personnalisation de la barre** : réorganisation libre des bulles (glisser-déposer + boutons ◀ / ▶ dans **Settings → Bar → Order**) et curseur **Edge margin (`2–14 px`)**.
 - **Widgets CPU & Mémoire interactifs** : clic gauche ou clic droit sur n’importe quel processus du top 6 pour basculer vers sa fenêtre, ouvrir son dossier dans `rust-explorer` ou **arrêter le processus (`End task`)** directement.
+- **Wi-Fi & Bluetooth interactifs dans Quick Settings** : connexion/déconnexion directe au clic (et menu clic droit pour oublier un réseau Wi-Fi ou dissocier un appareil Bluetooth), accès aux profils Wi-Fi enregistrés même si la localisation Windows est coupée, et ouverture directe des paramètres Windows pour les pages de confidentialité/localisation.
 
 ## Mettre à jour Smooth depuis `fursonek/smooth`
 

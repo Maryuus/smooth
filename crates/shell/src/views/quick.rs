@@ -277,7 +277,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
 }
 
 fn wifi(ui: &mut Ui, mut a: Rect) {
-    let st = ui.st;
+    let (st, c) = (ui.st, ui.c);
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
     let foot = a.cut_bottom(36.0);
@@ -285,19 +285,30 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
-    } else if st.net.blocked {
+    } else if st.net.blocked && st.net.networks.is_empty() {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
         ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
     } else if st.net.networks.is_empty() {
         ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
+        if st.net.blocked {
+            let mut note = a.cut_top(40.0);
+            a.cut_top(6.0);
+            ui.p.fill(note, 11.0, c.card);
+            let btn = note.cut_right(112.0).inset(4.0, 5.0);
+            ui.button(btn, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
+            note = note.inset(10.0, 0.0);
+            ui.p.icon(g::PLACE, note.cut_left(16.0), 13.0, c.warn);
+            note.cut_left(7.0);
+            ui.text(tr("Location off · saved networks"), note, 11.5, 500, c.dim);
+        }
         let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
         ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));
     }
 }
 
 fn bluetooth(ui: &mut Ui, mut a: Rect) {
-    let st = ui.st;
+    let (st, c) = (ui.st, ui.c);
     let on = st.net.bluetooth.unwrap_or(false);
     head(ui, &mut a, "Bluetooth", st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
     let foot = a.cut_bottom(36.0);
@@ -308,6 +319,19 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
+        if let Some(raw) = &st.net.bt_note {
+            let msg = if let Some(name) = raw.strip_suffix(": auto") {
+                format!("{name} · {}", tr("Connects automatically when turned on"))
+            } else if let Some(name) = raw.strip_suffix(": disconnect") {
+                format!("{name} · {}", tr("Could not disconnect"))
+            } else {
+                raw.clone()
+            };
+            let note = a.cut_top(30.0);
+            a.cut_top(6.0);
+            ui.p.fill(note, 10.0, c.card);
+            ui.text(&msg, note.inset(10.0, 0.0), 11.5, 400, c.dim);
+        }
         ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
     }
 }
@@ -394,16 +418,22 @@ pub fn body(ui: &mut Ui, q: Quick) {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+                if w.connected {
+                    ui.p.fill(r, 12.0, c.accent.alpha(0.16));
+                }
+                let spot = ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) });
+                spot.role = Role::Radio(w.connected);
+                spot.alt = Act::Open(What::Menu(Menu::Wifi(w.ssid.clone(), w.profile.clone(), w.connected, w.known, w.secure)));
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);
-                if w.secure {
+                if w.secure && !w.connected {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
                 }
                 if w.connected {
+                    ui.right(tr("Disconnect"), r.cut_right(82.0), 11.5, 500, c.dim);
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.accent);
                 } else if st.net.failed.as_deref() == Some(&w.ssid) {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
                     ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
@@ -420,14 +450,32 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
+                let row = a.cut_top(48.0).inset(0.0, 2.0);
+                let busy = st.net.bt_busy.as_ref().filter(|(id, _)| id == &d.id).map(|(_, conn)| *conn);
+                if d.connected {
+                    ui.p.fill(row, 12.0, c.accent.alpha(0.16));
+                }
+                let act = if busy.is_some() { Act::None } else { Act::BluetoothToggle(d.id.clone(), d.mac.clone(), d.name.clone(), !d.connected) };
+                let spot = ui.spot(row, &d.name, 12.0, act);
+                spot.role = Role::Toggle(d.connected);
+                spot.alt = Act::Open(What::Menu(Menu::Bluetooth(d.id.clone(), d.mac.clone(), d.name.clone(), d.connected)));
+                let mut r = row.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
                     ui.right(&format!("{b}%"), r.cut_right(44.0), 12.5, 600, c.dim);
+                } else if busy.is_none() {
+                    let hint = if d.connected { tr("Disconnect") } else { tr("Connect") };
+                    ui.right(hint, r.cut_right(82.0), 11.5, 500, c.dim);
                 }
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                let (sub, sub_col) = match busy {
+                    Some(true) => (tr("Connecting…"), c.accent),
+                    Some(false) => (tr("Disconnecting…"), c.dim),
+                    None if d.connected => (tr("Connected"), c.accent),
+                    None => (tr("Paired"), c.dim),
+                };
+                ui.text(sub, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, sub_col);
             }
         }
         Quick::Sound => {
