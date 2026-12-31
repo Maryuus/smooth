@@ -10,7 +10,7 @@ Fork de **[fursonek/smooth](https://github.com/fursonek/smooth)** adapté pour f
 2. Ouvre **PowerShell** et exécute cette commande :
 
 ```powershell
-irm https://raw.githubusercontent.com/Maryuus/smooth/winrust-custom/winrust/install-smooth-winrust.ps1 -OutFile "$env:TEMP\install-smooth-winrust.ps1"; & "$env:TEMP\install-smooth-winrust.ps1"
+irm https://raw.githubusercontent.com/Maryuus/smooth/winrust-custom/winrust/install-smooth-winrust.ps1 -OutFile "$env:TEMP\install-smooth-winrust.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install-smooth-winrust.ps1"
 ```
 
 Le script télécharge automatiquement le dernier `smooth.exe` compilé depuis les **Releases** GitHub, sauvegarde la tâche planifiée `\topbar` d’origine, configure la redirection IFEO de `topbar.exe` vers `smooth.exe --winrust-ifeo`, et bascule en direct.
@@ -20,7 +20,7 @@ Le script télécharge automatiquement le dernier `smooth.exe` compilé depuis l
 ## Revenir à `topbar.exe` (WinRust d’origine)
 
 ```powershell
-irm https://raw.githubusercontent.com/Maryuus/smooth/winrust-custom/winrust/restore-winrust-topbar.ps1 -OutFile "$env:TEMP\restore-winrust-topbar.ps1"; & "$env:TEMP\restore-winrust-topbar.ps1"
+irm https://raw.githubusercontent.com/Maryuus/smooth/winrust-custom/winrust/restore-winrust-topbar.ps1 -OutFile "$env:TEMP\restore-winrust-topbar.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\restore-winrust-topbar.ps1"
 ```
 
 ## Améliorations incluses sur `winrust-custom`
